@@ -8,6 +8,7 @@ import Accounts from './components/Accounts/Accounts.jsx';
 import Categories from './components/Categories/Categories.jsx';
 import Analytics from './components/Analytics/Analytics.jsx';
 import Settings from './components/Settings/Settings.jsx';
+import CloudSyncManager from './components/Settings/CloudSyncManager.jsx';
 import Bookmarks from './components/Bookmarks/Bookmarks.jsx';
 import PinLock from './components/Common/PinLock.jsx';
 import AddTransaction from './components/Transactions/AddTransaction.jsx';
@@ -223,12 +224,27 @@ function AppInner() {
     }
   };
 
-  const backInterceptRef = React.useRef(null);
+  const tabBackInterceptRefs = {
+    dashboard: React.useRef(null),
+    transactions: React.useRef(null),
+    portfolio: React.useRef(null),
+    bookmarks: React.useRef(null),
+    accounts: React.useRef(null),
+    categories: React.useRef(null),
+    analytics: React.useRef(null),
+    settings: React.useRef(null),
+    cloud_sync: React.useRef(null),
+  };
+  const addModalBackInterceptRef = React.useRef(null);
+  const backInterceptRef = tabBackInterceptRefs[currentView] || tabBackInterceptRefs.dashboard;
   const lastBackPressRef = useRef(0);
   const isExitingRef = useRef(false);
 
   const currentViewRef = useRef(currentView);
   currentViewRef.current = currentView;
+
+  const viewParamsRef = useRef(state.viewParams);
+  viewParamsRef.current = state.viewParams;
 
   const showAddRef = useRef(showAdd);
   showAddRef.current = showAdd;
@@ -252,17 +268,45 @@ function AppInner() {
         listenerHandle = await CapApp.addListener('backButton', () => {
           if (isExitingRef.current) return;
 
-          // 1. If an active screen registered a back-intercept callback, execute it and stop
-          if (backInterceptRef.current) {
-            backInterceptRef.current();
+          // 1. If AddTransaction modal has active interceptor or is open, dismiss it
+          if (addModalBackInterceptRef.current) {
+            addModalBackInterceptRef.current();
             return;
           }
-          // 2. If AddTransaction modal is open, close it
           if (showAddRef.current) {
             setShowAdd(false);
             return;
           }
-          // 3. If on a sub-screen, go to dashboard
+
+          // 2. If the active screen registered a back-intercept callback, execute it and stop
+          const activeTabIntercept = tabBackInterceptRefs[currentViewRef.current];
+          if (activeTabIntercept?.current) {
+            activeTabIntercept.current();
+            return;
+          }
+
+          // 3. Fallback: check for any active/visible modal/overlay/popover in DOM
+          const activeOverlays = Array.from(document.querySelectorAll(
+            '.overlay, .bottom-sheet, .modal-backdrop, .modal-overlay, .dialog-overlay, .fullscreen-modal, .fullscreen-overlay, .sync-modal-overlay, .plans-modal-overlay, .cc-waiver-modal-overlay, .portfolio-modal-overlay, .cal-popover-backdrop'
+          )).filter(el => el.offsetParent !== null || window.getComputedStyle(el).display !== 'none');
+          if (activeOverlays.length > 0) {
+            const topmost = activeOverlays[activeOverlays.length - 1];
+            const escEvent = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+            topmost.dispatchEvent(escEvent);
+            if (topmost.classList.contains('cal-popover-backdrop') || topmost.classList.contains('modal-backdrop')) {
+              topmost.click();
+            }
+            return;
+          }
+
+          // 4. If in Cloud Sync top-level view, return to originating screen
+          if (currentViewRef.current === 'cloud_sync') {
+            const returnDest = viewParamsRef.current?.returnTo || 'dashboard';
+            navigateRef.current?.(returnDest);
+            return;
+          }
+
+          // 5. If on an inner view, return to dashboard root
           if (currentViewRef.current !== 'dashboard') {
             navigateRef.current?.('dashboard');
             return;
@@ -325,13 +369,13 @@ function AppInner() {
     <PinLock>
       <Layout onNavTap={handleNavTap}>
         <div className={`tab-view ${currentView === 'dashboard' ? 'active-tab' : 'hidden'}`}>
-          <Dashboard onAddTransaction={() => { setShowAdd(true); setAddKey(k => k + 1); }} backInterceptRef={backInterceptRef}/>
+          <Dashboard onAddTransaction={() => { setShowAdd(true); setAddKey(k => k + 1); }} backInterceptRef={tabBackInterceptRefs.dashboard}/>
         </div>
         <div className={`tab-view ${currentView === 'transactions' ? 'active-tab' : 'hidden'}`}>
-          <Transactions isActive={currentView === 'transactions'} onAddTransaction={() => { setShowAdd(true); setAddKey(k => k + 1); }} backInterceptRef={backInterceptRef} viewParams={state.viewParams}/>
+          <Transactions isActive={currentView === 'transactions'} onAddTransaction={() => { setShowAdd(true); setAddKey(k => k + 1); }} backInterceptRef={tabBackInterceptRefs.transactions} viewParams={state.viewParams}/>
         </div>
         <div className={`tab-view ${currentView === 'portfolio' ? 'active-tab' : 'hidden'}`}>
-          <InvestmentsPortfolio onBack={() => navigate('dashboard')} backInterceptRef={backInterceptRef}/>
+          <InvestmentsPortfolio onBack={() => navigate('dashboard')} backInterceptRef={tabBackInterceptRefs.portfolio}/>
         </div>
         <div className={`tab-view ${currentView === 'bookmarks' ? 'active-tab' : 'hidden'}`}>
           <Bookmarks
@@ -341,20 +385,33 @@ function AppInner() {
               setShowAdd(true);
               setAddKey(k => k + 1);
             }}
-            backInterceptRef={backInterceptRef}
+            backInterceptRef={tabBackInterceptRefs.bookmarks}
           />
         </div>
         <div className={`tab-view ${currentView === 'accounts' ? 'active-tab' : 'hidden'}`}>
-          <Accounts backInterceptRef={backInterceptRef}/>
+          <Accounts backInterceptRef={tabBackInterceptRefs.accounts}/>
         </div>
         <div className={`tab-view ${currentView === 'categories' ? 'active-tab' : 'hidden'}`}>
-          <Categories backInterceptRef={backInterceptRef} viewParams={state.viewParams}/>
+          <Categories backInterceptRef={tabBackInterceptRefs.categories} viewParams={state.viewParams}/>
         </div>
         <div className={`tab-view ${currentView === 'analytics' ? 'active-tab' : 'hidden'}`}>
-          <Analytics backInterceptRef={backInterceptRef}/>
+          <Analytics backInterceptRef={tabBackInterceptRefs.analytics}/>
         </div>
         <div className={`tab-view ${currentView === 'settings' ? 'active-tab' : 'hidden'}`}>
-          <Settings backInterceptRef={backInterceptRef}/>
+          <Settings backInterceptRef={tabBackInterceptRefs.settings} viewParams={state.viewParams}/>
+        </div>
+        <div className={`tab-view ${currentView === 'cloud_sync' ? 'active-tab' : 'hidden'}`}>
+          <CloudSyncManager
+            onBack={() => navigate(state.viewParams?.returnTo || 'dashboard')}
+            backLabel={
+              state.viewParams?.returnTo === 'transactions'
+                ? 'Back to Transactions'
+                : state.viewParams?.returnTo === 'settings'
+                ? 'Back to Settings'
+                : 'Back to Home'
+            }
+            backInterceptRef={tabBackInterceptRefs.cloud_sync}
+          />
         </div>
       </Layout>
       {showAdd && (
@@ -366,7 +423,7 @@ function AppInner() {
             setBookmarkToUse(null);
           }}
           onSaveAndContinue={() => {}}
-          backInterceptRef={backInterceptRef}
+          backInterceptRef={addModalBackInterceptRef}
         />
       )}
       {backupDue && (

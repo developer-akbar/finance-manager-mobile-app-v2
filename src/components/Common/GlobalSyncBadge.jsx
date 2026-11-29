@@ -11,7 +11,7 @@ import { getPendingConflicts } from '../../database/conflicts.js';
  * Real-time reactivity across auth, session key unlock, and delta sync cycles.
  */
 export default function GlobalSyncBadge({ isCollapsed = false, mobile = false, className = '' }) {
-  const { navigate } = useApp?.() || {};
+  const { navigate, state } = useApp?.() || {};
 
   const [isLinked, setIsLinked] = useState(() => isGoogleLinked());
   const [isUnlocked, setIsUnlocked] = useState(() => isSyncUnlocked());
@@ -91,7 +91,7 @@ export default function GlobalSyncBadge({ isCollapsed = false, mobile = false, c
   const handleClick = (e) => {
     e.stopPropagation();
     if (typeof navigate === 'function') {
-      navigate('settings', { screen: 'cloud_sync' });
+      navigate('cloud_sync', { returnTo: state?.currentView || 'dashboard' });
     }
   };
 
