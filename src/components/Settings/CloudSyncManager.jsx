@@ -94,7 +94,7 @@ export function formatTitleCase(str) {
   return str.replace(/\b\w/g, c => c.toUpperCase());
 }
 
-export default function CloudSyncManager({ onBack }) {
+export default function CloudSyncManager({ onBack, backLabel = 'Back to Settings', backInterceptRef = null }) {
   const { state, load } = useApp();
   const refreshSeqRef = useRef(0);
   const localTransactionsCount = state?.transactions?.length ?? 0;

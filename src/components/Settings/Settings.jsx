@@ -1,5 +1,5 @@
 import { resolveDeviceAuditInfo, formatDeviceAuditLabel } from '../../services/deviceAudit.js';
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { formatINR, parseDate } from '../../utils/format.js';
 import ReportGenerator from '../Reports/ReportGenerator.jsx';
@@ -11,7 +11,6 @@ import { v4 as uuid } from 'uuid';
 import { parseTradebook, parseLedger, parseHoldings, parseDividends } from '../../utils/brokerageAdapters.js';
 import { parseCASText } from '../../utils/casParser.js';
 import { generateCASTransactions } from '../../utils/casAdapter.js';
-import CloudSyncManager from './CloudSyncManager.jsx';
 import GlobalSyncBadge from '../Common/GlobalSyncBadge.jsx';
 import BackButton from '../Common/BackButton.jsx';
 import CreditCardFeeWaiverModal from '../Accounts/CreditCardFeeWaiverModal.jsx';
@@ -3624,28 +3623,36 @@ function RecurringManager({ onBack }) {
 // ─────────────────────────────────────────────
 // Main Settings screen
 // ─────────────────────────────────────────────
-export default function Settings({ backInterceptRef } = {}) {
-  const { state, clearNavParams } = useApp();
-  // Check if we navigated here from AddTransaction or GlobalSyncBadge
-  const [screen, setScreen] = useState(() => state.navParams?.screen || state.navParams?.subView || null);
+export default function Settings({ backInterceptRef, viewParams } = {}) {
+  const { state, navigate, clearNavParams } = useApp();
+  const activeParams = viewParams || state.viewParams || state.navParams;
+
+  const [screen, setScreen] = useState(() => activeParams?.screen || activeParams?.subView || null);
 
   useEffect(() => {
-    if (state.navParams?.screen) {
-      setScreen(state.navParams.screen);
+    const params = viewParams || state.viewParams || state.navParams;
+    const targetScreen = params?.screen || params?.subView;
+    if (targetScreen) {
+      setScreen(targetScreen);
       clearNavParams?.();
     }
-  }, [state.navParams, clearNavParams]);
+  }, [viewParams, state.viewParams, state.navParams, clearNavParams]);
+
+  // Handle back navigation from sub-screens
+  const handleBack = useCallback(() => {
+    setScreen(null);
+  }, []);
 
   // Register Android back intercept for sub-screens
   React.useEffect(() => {
     if (!backInterceptRef) return;
     if (screen) {
-      backInterceptRef.current = () => setScreen(null);
+      backInterceptRef.current = handleBack;
     } else {
       backInterceptRef.current = null;
     }
     return () => { if (backInterceptRef) backInterceptRef.current = null; };
-  }, [screen, backInterceptRef]);
+  }, [screen, backInterceptRef, handleBack]);
 
   // Handle double-tap reset for Settings tab
   useEffect(() => {
@@ -3656,18 +3663,16 @@ export default function Settings({ backInterceptRef } = {}) {
     return () => window.removeEventListener('reset-settings-view', handleReset);
   }, []);
 
-
-  if (screen === 'recurring') return <RecurringManager onBack={() => setScreen(null)} />;
-  if (screen === 'cloud_sync') return <CloudSyncManager onBack={() => setScreen(null)} />;
-  if (screen === 'data') return <DataManager onBack={() => setScreen(null)} onOpenCloudSync={() => setScreen('cloud_sync')} />;
-  if (screen === 'tags') return <TagsManager onBack={() => setScreen(null)} />;
-  if (screen === 'groups') return <GroupSplitManager onBack={() => setScreen(null)} backInterceptRef={backInterceptRef} />;
-  if (screen === 'warranty') return <WarrantyLocker onBack={() => setScreen(null)} backInterceptRef={backInterceptRef} />;
-  if (screen === 'accounts') return <AccountsManager onBack={() => setScreen(null)} />;
-  if (screen === 'categories') return <CategoriesManager onBack={() => setScreen(null)} />;
-  if (screen === 'budgets') return <BudgetsManager onBack={() => setScreen(null)} />;
-  if (screen === 'profile') return <ProfileManager onBack={() => setScreen(null)} />;
-  if (screen === 'appearance') return <AppearanceManager onBack={() => setScreen(null)} />;
+  if (screen === 'recurring') return <RecurringManager onBack={handleBack} />;
+  if (screen === 'data') return <DataManager onBack={handleBack} onOpenCloudSync={() => navigate('cloud_sync', { returnTo: 'settings' })} />;
+  if (screen === 'tags') return <TagsManager onBack={handleBack} />;
+  if (screen === 'groups') return <GroupSplitManager onBack={handleBack} backInterceptRef={backInterceptRef} />;
+  if (screen === 'warranty') return <WarrantyLocker onBack={handleBack} backInterceptRef={backInterceptRef} />;
+  if (screen === 'accounts') return <AccountsManager onBack={handleBack} />;
+  if (screen === 'categories') return <CategoriesManager onBack={handleBack} />;
+  if (screen === 'budgets') return <BudgetsManager onBack={handleBack} />;
+  if (screen === 'profile') return <ProfileManager onBack={handleBack} />;
+  if (screen === 'appearance') return <AppearanceManager onBack={handleBack} />;
 
   const txnCount = state.transactions.length;
   const acctCount = (state.accounts || []).length;
@@ -3725,7 +3730,7 @@ export default function Settings({ backInterceptRef } = {}) {
         <div className="settings-hub-group">
           <div className="settings-group-label">Data &amp; Automation</div>
           <div className="settings-card">
-            <div className="settings-row" onClick={() => setScreen('cloud_sync')}>
+            <div className="settings-row" onClick={() => navigate('cloud_sync', { returnTo: 'settings' })}>
               <div className="settings-row-icon" style={{ background: 'rgba(0,229,160,0.15)' }}>☁️</div>
               <div className="settings-row-content"><div className="settings-row-title">Cloud Sync (Google Drive)</div><div className="settings-row-sub">Multi-device cloud sync protected by your Sync PIN</div></div>
               <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" width="14" height="14"><path d="M9 18l6-6-6-6" /></svg>

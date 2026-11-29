@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../../contexts/AppContext.jsx';
 import { parseDate, toDDMMYYYY, formatINR, calcTotals, calcReportingTotals, calcSelectedTotals, groupByDate, txnType, txnAmount, inputToStorage, isSystemTag, getUserFacingTags, normalizeSuggestionQuery } from '../../utils/format.js';
 import TransactionItem from './TransactionItem.jsx';
@@ -141,15 +141,15 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
     setProgress(0);
     const ids = [...selected];
     const total = ids.length;
-    
+
     for (let i = 0; i < total; i++) {
       const id = ids[i];
       const t = allTxns.find(x => x._id === id);
       if (!t) continue;
-      
+
       // Start with the existing transaction data to prevent blanking out any fields!
       const payload = { ...t };
-      
+
       if (updDate && dateVal) {
         payload.Date = inputToStorage(dateVal);
       }
@@ -191,11 +191,11 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
       if (updSubcat) {
         payload.Subcategory = subcatVal;
       }
-      
+
       await updateTransaction(id, payload);
       setProgress(Math.round(((i + 1) / total) * 100));
     }
-    
+
     setUpdating(false);
     setShowEditSheet(false);
     onDone(); // Clears selection mode
@@ -204,10 +204,10 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
   return (
     <>
       <div className="search-sel-bar">
-        <div style={{display:'flex',alignItems:'center',gap:6,flex:1,flexWrap:'wrap'}}>
-          <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',userSelect:'none'}}>
-            <input 
-              type="checkbox" 
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' }}>
+            <input
+              type="checkbox"
               checked={allSel}
               ref={el => {
                 if (el) el.indeterminate = isIndeterminate;
@@ -216,7 +216,7 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
               style={{ cursor: 'pointer', transform: 'scale(1.2)', accentColor: 'var(--accent)' }}
               title={allSel ? "Deselect All Visible" : "Select All Visible"}
             />
-            <span style={{fontWeight:800,fontSize:'0.82rem'}}>
+            <span style={{ fontWeight: 800, fontSize: '0.82rem' }}>
               {selected.size} of {allVisibleIds.length} selected
             </span>
           </label>
@@ -226,61 +226,61 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
           {(selTotals.inc > 0 || selTotals.exp > 0) && (() => {
             const netVal = Math.round((selTotals.inc - selTotals.exp) * 100) / 100;
             return (
-              <span className="sel-total-net" style={{color: netVal >= 0 ? 'var(--income)' : 'var(--expense)'}}>
+              <span className="sel-total-net" style={{ color: netVal >= 0 ? 'var(--income)' : 'var(--expense)' }}>
                 = {netVal >= 0 ? '+' : '−'}{formatINR(Math.abs(netVal))}
               </span>
             );
           })()}
         </div>
-        <div style={{display:'flex',alignItems:'center',gap:8,flexShrink:0,position:'relative'}}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, position: 'relative' }}>
           {selected.size > 0 && (
             <>
               <button onClick={handleBulkCopy}
-                style={{background:'none',border:'none',cursor:'pointer',padding:'4px',display:'flex',alignItems:'center',color:'var(--accent)'}}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', color: 'var(--accent)' }}
                 title="Copy Selected (FinMan Sync Payload)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" width="18" height="18">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
                 </svg>
               </button>
 
-              <button onClick={()=>setShowEditSheet(true)}
-                style={{background:'none',border:'none',cursor:'pointer',padding:'4px',display:'flex',alignItems:'center',color:'var(--text-secondary)'}}
+              <button onClick={() => setShowEditSheet(true)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', color: 'var(--text-secondary)' }}
                 title="Bulk Edit Fields">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" width="18" height="18"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" width="18" height="18"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
               </button>
-              
-              <button onClick={()=>setConfirm(true)}
-                style={{background:'none',border:'none',cursor:'pointer',padding:'4px',display:'flex',alignItems:'center',color:'var(--expense)'}}
+
+              <button onClick={() => setConfirm(true)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', color: 'var(--expense)' }}
                 title="Delete Selected">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" width="18" height="18"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" width="18" height="18"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4h6v2" /></svg>
               </button>
             </>
           )}
-          <button style={{background:'none',border:'none',color:'var(--accent)',fontWeight:700,cursor:'pointer',fontSize:'0.82rem'}} onClick={onDone}>Done</button>
+          <button style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', fontSize: '0.82rem' }} onClick={onDone}>Done</button>
         </div>
       </div>
 
       {confirm && (
         <>
-          <div className="overlay" onClick={()=>setConfirm(false)}/>
-          <div className="bottom-sheet" style={{paddingBottom:'calc(var(--safe-bottom) + 16px)'}}>
-            <div className="sheet-handle"/>
-            <div style={{fontWeight:800,fontSize:'0.95rem',marginBottom:6}}>Delete {selected.size} transaction{selected.size>1?'s':''}?</div>
-            <div style={{fontSize:'0.73rem',color:'var(--text-muted)',marginBottom:12}}>This cannot be undone.</div>
-            <div style={{maxHeight:'40dvh',overflowY:'auto',marginBottom:14,borderRadius:8,border:'1px solid var(--border-light)'}}>
-              {selArr.map(t=>(
-                <div key={t._id} style={{display:'flex',justifyContent:'space-between',padding:'7px 12px',borderBottom:'1px solid var(--border-light)',fontSize:'0.75rem'}}>
-                  <span style={{flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',paddingRight:8,color:'var(--text-primary)'}}>
-                    {t.Note||t.Category||'—'} · {t.Date}
+          <div className="overlay" onClick={() => setConfirm(false)} />
+          <div className="bottom-sheet" style={{ paddingBottom: 'calc(var(--safe-bottom) + 16px)' }}>
+            <div className="sheet-handle" />
+            <div style={{ fontWeight: 800, fontSize: '0.95rem', marginBottom: 6 }}>Delete {selected.size} transaction{selected.size > 1 ? 's' : ''}?</div>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginBottom: 12 }}>This cannot be undone.</div>
+            <div style={{ maxHeight: '40dvh', overflowY: 'auto', marginBottom: 14, borderRadius: 8, border: '1px solid var(--border-light)' }}>
+              {selArr.map(t => (
+                <div key={t._id} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 12px', borderBottom: '1px solid var(--border-light)', fontSize: '0.75rem' }}>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingRight: 8, color: 'var(--text-primary)' }}>
+                    {t.Note || t.Category || '—'} · {t.Date}
                   </span>
-                  <span style={{color:'var(--expense)',flexShrink:0,fontFamily:'var(--font)',fontWeight:600}}>−{formatINR(t.INR||0)}</span>
+                  <span style={{ color: 'var(--expense)', flexShrink: 0, fontFamily: 'var(--font)', fontWeight: 600 }}>−{formatINR(t.INR || 0)}</span>
                 </div>
               ))}
             </div>
-            <div style={{display:'flex',gap:10}}>
-              <button className="btn btn-ghost btn-full" onClick={()=>setConfirm(false)}>Cancel</button>
-              <button className="btn btn-danger btn-full" onClick={async()=>{
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="btn btn-ghost btn-full" onClick={() => setConfirm(false)}>Cancel</button>
+              <button className="btn btn-danger btn-full" onClick={async () => {
                 for (const id of [...selected]) await deleteTransaction(id);
                 setConfirm(false);
                 onDeleted();
@@ -292,59 +292,59 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
 
       {showEditSheet && (
         <>
-          <div className="overlay" onClick={()=>setShowEditSheet(false)}/>
-          <div className="bottom-sheet" style={{paddingBottom:'calc(var(--safe-bottom) + 16px)', zIndex: 10000}}>
-            <div className="sheet-handle"/>
-            <div style={{fontWeight:800,fontSize:'0.95rem',marginBottom:10}}>Bulk Edit Transactions</div>
-            <div style={{maxHeight:'55dvh',overflowY:'auto',display:'flex',flexDirection:'column',gap:14,padding:'4px 2px',marginBottom:16}}>
-              
+          <div className="overlay" onClick={() => setShowEditSheet(false)} />
+          <div className="bottom-sheet" style={{ paddingBottom: 'calc(var(--safe-bottom) + 16px)', zIndex: 10000 }}>
+            <div className="sheet-handle" />
+            <div style={{ fontWeight: 800, fontSize: '0.95rem', marginBottom: 10 }}>Bulk Edit Transactions</div>
+            <div style={{ maxHeight: '55dvh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14, padding: '4px 2px', marginBottom: 16 }}>
+
               {/* Note field */}
-              <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                  <input type="checkbox" checked={updNote} onChange={e=>setUpdNote(e.target.checked)} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={updNote} onChange={e => setUpdNote(e.target.checked)} />
                   Update Notes
                 </label>
                 {updNote && (
-                  <input 
-                    type="text" 
-                    value={noteVal} 
-                    onChange={e=>setNoteVal(e.target.value)} 
+                  <input
+                    type="text"
+                    value={noteVal}
+                    onChange={e => setNoteVal(e.target.value)}
                     placeholder="Enter note/description..."
-                    style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                    style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                   />
                 )}
               </div>
 
               {/* Date field */}
-              <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                  <input type="checkbox" checked={updDate} onChange={e=>setUpdDate(e.target.checked)} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={updDate} onChange={e => setUpdDate(e.target.checked)} />
                   Update Date
                 </label>
                 {updDate && (
-                  <input 
-                    type="date" 
-                    value={dateVal} 
-                    onChange={e=>setDateVal(e.target.value)}
-                    style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none',fontFamily:'var(--font)'}}
+                  <input
+                    type="date"
+                    value={dateVal}
+                    onChange={e => setDateVal(e.target.value)}
+                    style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none', fontFamily: 'var(--font)' }}
                   />
                 )}
               </div>
 
               {/* Type Context Selector */}
-              <div style={{display:'flex',flexDirection:'column',gap:6,background:'var(--bg-surface-hover, rgba(255,255,255,0.03))',padding:10,borderRadius:10,border:'1px solid var(--border-light)'}}>
-                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
-                  <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                    <input type="checkbox" checked={updType} onChange={e=>setUpdType(e.target.checked)} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--bg-surface-hover, rgba(255,255,255,0.03))', padding: 10, borderRadius: 10, border: '1px solid var(--border-light)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={updType} onChange={e => setUpdType(e.target.checked)} />
                     Update Transaction Type
                   </label>
-                  <span style={{fontSize:'0.65rem',color:'var(--text-muted)',fontWeight:600}}>
+                  <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                     {updType ? 'Overwriting types' : 'Display context only'}
                   </span>
                 </div>
-                <div style={{display:'flex',gap:6,marginTop:4}}>
+                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                   {['Expense', 'Income', 'Transfer'].map(t => (
-                    <button 
+                    <button
                       key={t}
                       type="button"
                       onClick={() => {
@@ -353,7 +353,7 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
                         setSubcatVal('');
                       }}
                       className={`portfolio-chip-btn ${typeVal === t ? 'active' : ''}`}
-                      style={{flex:1,padding:'6px 0',fontSize:'0.74rem'}}
+                      style={{ flex: 1, padding: '6px 0', fontSize: '0.74rem' }}
                     >
                       {t}
                     </button>
@@ -363,16 +363,16 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
 
               {/* From Account / Account field */}
               {typeVal !== 'Transfer' ? (
-                <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                  <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                    <input type="checkbox" checked={updAcct} onChange={e=>setUpdAcct(e.target.checked)} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={updAcct} onChange={e => setUpdAcct(e.target.checked)} />
                     Update Account
                   </label>
                   {updAcct && (
-                    <select 
-                      value={acctVal} 
-                      onChange={e=>setAcctVal(e.target.value)}
-                      style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                    <select
+                      value={acctVal}
+                      onChange={e => setAcctVal(e.target.value)}
+                      style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                     >
                       <option value="">Select Account...</option>
                       {(accounts || []).map(a => (
@@ -384,16 +384,16 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
               ) : (
                 <>
                   {/* From Account */}
-                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                    <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                      <input type="checkbox" checked={updAcct} onChange={e=>setUpdAcct(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={updAcct} onChange={e => setUpdAcct(e.target.checked)} />
                       Update From Account
                     </label>
                     {updAcct && (
-                      <select 
-                        value={acctVal} 
-                        onChange={e=>setAcctVal(e.target.value)}
-                        style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                      <select
+                        value={acctVal}
+                        onChange={e => setAcctVal(e.target.value)}
+                        style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                       >
                         <option value="">Select From Account...</option>
                         {(accounts || []).map(a => (
@@ -404,16 +404,16 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
                   </div>
 
                   {/* To Account */}
-                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                    <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                      <input type="checkbox" checked={updToAcct} onChange={e=>setUpdToAcct(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={updToAcct} onChange={e => setUpdToAcct(e.target.checked)} />
                       Update To Account
                     </label>
                     {updToAcct && (
-                      <select 
-                        value={toAcctVal} 
-                        onChange={e=>setToAcctVal(e.target.value)}
-                        style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                      <select
+                        value={toAcctVal}
+                        onChange={e => setToAcctVal(e.target.value)}
+                        style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                       >
                         <option value="">Select To Account...</option>
                         {(accounts || []).map(a => (
@@ -429,16 +429,16 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
               {typeVal !== 'Transfer' && (
                 <>
                   {/* Category */}
-                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                    <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                      <input type="checkbox" checked={updCat} onChange={e=>setUpdCat(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={updCat} onChange={e => setUpdCat(e.target.checked)} />
                       Update Category
                     </label>
                     {updCat && (
-                      <select 
-                        value={catVal} 
-                        onChange={e=>setCatVal(e.target.value)}
-                        style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                      <select
+                        value={catVal}
+                        onChange={e => setCatVal(e.target.value)}
+                        style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                       >
                         <option value="">Select Category...</option>
                         {filteredCategories.map(c => (
@@ -449,17 +449,17 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
                   </div>
 
                   {/* Subcategory */}
-                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
-                    <label style={{display:'flex',alignItems:'center',gap:6,fontSize:'0.75rem',fontWeight:700,cursor:'pointer'}}>
-                      <input type="checkbox" checked={updSubcat} onChange={e=>setUpdSubcat(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={updSubcat} onChange={e => setUpdSubcat(e.target.checked)} />
                       Update Subcategory
                     </label>
                     {updSubcat && (
                       subcategoriesList.length > 0 ? (
-                        <select 
-                          value={subcatVal} 
-                          onChange={e=>setSubcatVal(e.target.value)}
-                          style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                        <select
+                          value={subcatVal}
+                          onChange={e => setSubcatVal(e.target.value)}
+                          style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                         >
                           <option value="">Select Subcategory...</option>
                           <option value="Default">Default</option>
@@ -468,12 +468,12 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
                           ))}
                         </select>
                       ) : (
-                        <input 
-                          type="text" 
-                          value={subcatVal} 
-                          onChange={e=>setSubcatVal(e.target.value)} 
+                        <input
+                          type="text"
+                          value={subcatVal}
+                          onChange={e => setSubcatVal(e.target.value)}
                           placeholder="Enter subcategory..."
-                          style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border)',background:'var(--bg-card)',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}}
+                          style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }}
                         />
                       )
                     )}
@@ -483,10 +483,10 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
 
             </div>
 
-            <div style={{display:'flex',gap:10}}>
-              <button className="btn btn-ghost btn-full" onClick={()=>setShowEditSheet(false)}>Cancel</button>
-              <button 
-                className="btn btn-primary btn-full" 
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="btn btn-ghost btn-full" onClick={() => setShowEditSheet(false)}>Cancel</button>
+              <button
+                className="btn btn-primary btn-full"
                 onClick={handleSaveBulk}
                 disabled={!(updDate || updType || updAcct || updToAcct || updCat || updSubcat || updNote)}
               >
@@ -499,11 +499,11 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
 
       {updating && (
         <>
-          <div className="overlay" style={{zIndex: 20000}} />
-          <div className="bottom-sheet" style={{padding:'32px 16px', textAlign:'center', zIndex: 20001}}>
-            <div className="loader-spinner" style={{margin:'0 auto 16px'}} />
-            <div style={{fontWeight:800,fontSize:'0.95rem',marginBottom:4}}>Updating transactions...</div>
-            <div style={{fontSize:'0.74rem',color:'var(--text-muted)'}}>{progress}% completed</div>
+          <div className="overlay" style={{ zIndex: 20000 }} />
+          <div className="bottom-sheet" style={{ padding: '32px 16px', textAlign: 'center', zIndex: 20001 }}>
+            <div className="loader-spinner" style={{ margin: '0 auto 16px' }} />
+            <div style={{ fontWeight: 800, fontSize: '0.95rem', marginBottom: 4 }}>Updating transactions...</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{progress}% completed</div>
           </div>
         </>
       )}
@@ -514,8 +514,8 @@ export function BulkSelectionBar({ selected, setSelected, selTotals, allTxns, on
 
 
 
-const MONTHS_S = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const MONTHS_F = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MONTHS_S = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_F = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function formatBannerDate(dateKey) {
   if (!dateKey) return '';
@@ -525,7 +525,7 @@ function formatBannerDate(dateKey) {
 }
 
 // ── Date-grouped list ─────────────────────────────────────────────────────────
-function DateGroupedList({ isActive, txns, onDateTap, selected, multiMode, onLongPress, onTap, onToggleDate, backInterceptRef, onCopy, targetDateKey }) {
+function DateGroupedList({ isActive, txns, onDateTap, selected, multiMode, onLongPress, onTap, onToggleDate, backInterceptRef, onCopy, targetDateKey, selectedBadgeKey }) {
   const closestRef = useRef(null);
   const groupRefs = useRef({});
   const hasScrolledInitial = useRef(false);
@@ -615,17 +615,18 @@ function DateGroupedList({ isActive, txns, onDateTap, selected, multiMode, onLon
     )}
     {groups.sortedGroups.map(([dk, list]) => {
       const gt = calcReportingTotals(list);
-      const d  = parseDate(list[0].Date);
+      const d = parseDate(list[0].Date);
       const isClosest = dk === groups.closestDk;
       const isTargetDate = dk === targetDateKey;
+      const isBadgeActive = selectedBadgeKey !== undefined ? dk === selectedBadgeKey : isTargetDate;
       const groupIds = list.map(t => t._id);
       const allDateSel = groupIds.length > 0 && groupIds.every(id => selected.has(id));
       const isDateIndeterminate = !allDateSel && groupIds.some(id => selected.has(id));
 
       const now = new Date();
       const isToday = d.getFullYear() === now.getFullYear() &&
-                      d.getMonth() === now.getMonth() &&
-                      d.getDate() === now.getDate();
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
 
       const handleGroupToggle = (e) => {
         e?.stopPropagation?.();
@@ -642,26 +643,26 @@ function DateGroupedList({ isActive, txns, onDateTap, selected, multiMode, onLon
             else delete groupRefs.current[dk];
             if (isClosest) closestRef.current = el;
           }}
-          className={`date-group-container ${isTargetDate ? 'date-group-target' : ''}`}
+          className={`date-group-container ${isBadgeActive ? 'date-group-target' : ''}`}
         >
           <div
-            className={`dg-header ${isToday ? 'dg-header-today' : ''} ${isTargetDate ? 'dg-header-target' : ''}`}
+            className={`dg-header ${isToday ? 'dg-header-today' : ''} ${isBadgeActive ? 'dg-header-target' : ''}`}
             onClick={multiMode ? handleGroupToggle : (() => onDateTap && onDateTap(list[0].Date))}
           >
             <div className="dg-left">
               <div className="dg-day">{d.getDate()}</div>
               <div className="dg-meta">
                 <div className="dg-wday">
-                  {d.toLocaleDateString('en-IN',{weekday:'short'}).toUpperCase()}
+                  {d.toLocaleDateString('en-IN', { weekday: 'short' }).toUpperCase()}
                   {isToday && <span className="dg-today-badge">TODAY</span>}
-                  {isTargetDate && <span className="dg-target-badge">SELECTED</span>}
+                  {isBadgeActive && <span className="dg-target-badge">SELECTED</span>}
                 </div>
                 <div className="dg-month">{MONTHS_S[d.getMonth()]} {d.getFullYear()}</div>
               </div>
             </div>
             <div className="dg-right" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div className="dg-totals">
-                {gt.income  > 0 && <span className="dg-inc">+{formatINR(gt.income)}</span>}
+                {gt.income > 0 && <span className="dg-inc">+{formatINR(gt.income)}</span>}
                 {gt.expense > 0 && <span className="dg-exp">−{formatINR(gt.expense)}</span>}
               </div>
               {multiMode && (
@@ -694,7 +695,7 @@ function DateGroupedList({ isActive, txns, onDateTap, selected, multiMode, onLon
         </div>
       );
     })}
-    <div style={{height:80}}/>
+    <div style={{ height: 80 }} />
   </>;
 }
 
@@ -710,15 +711,15 @@ function MonthlyView({ transactions, year, setYear, onMonthClick, onOpenDatePick
 
   const data = useMemo(() =>
     MONTHS_S.map((s, mi) => {
-      const txns = transactions.filter(t => { const d=parseDate(t.Date); return d.getFullYear()===year&&d.getMonth()===mi; });
-      const tot  = calcReportingTotals(txns);
-      return { s, mi, income:tot.income, expense:tot.expense, net:tot.balance, count:txns.length };
+      const txns = transactions.filter(t => { const d = parseDate(t.Date); return d.getFullYear() === year && d.getMonth() === mi; });
+      const tot = calcReportingTotals(txns);
+      return { s, mi, income: tot.income, expense: tot.expense, net: tot.balance, count: txns.length };
     }), [transactions, year]);
 
-  const totals = data.reduce((a,m) => ({ income:a.income+m.income, expense:a.expense+m.expense }), {income:0,expense:0});
+  const totals = data.reduce((a, m) => ({ income: a.income + m.income, expense: a.expense + m.expense }), { income: 0, expense: 0 });
 
   return (
-    <div className="txn-monthly-list" style={{overflow:'auto',flex:1}} {...swipe}>
+    <div className="txn-monthly-list" style={{ overflow: 'auto', flex: 1 }} {...swipe}>
       <div className="txn-month-row">
         <button className="pp-arrow" onClick={prevYear}>‹</button>
         <button
@@ -733,32 +734,32 @@ function MonthlyView({ transactions, year, setYear, onMonthClick, onOpenDatePick
         <button className="pp-arrow" onClick={nextYear}>›</button>
       </div>
       <div className="bal-strip">
-        <div className="bal-strip-item"><div className="bal-strip-l">Income</div><div className="bal-strip-v" style={{color:'var(--income)'}}>{formatINR(totals.income)}</div></div>
-        <div className="bal-strip-div"/>
-        <div className="bal-strip-item"><div className="bal-strip-l">Expenses</div><div className="bal-strip-v" style={{color:'var(--expense)'}}>{formatINR(totals.expense)}</div></div>
-        <div className="bal-strip-div"/>
-        <div className="bal-strip-item"><div className="bal-strip-l">Net</div><div className="bal-strip-v">{formatINR(totals.income-totals.expense)}</div></div>
+        <div className="bal-strip-item"><div className="bal-strip-l">Income</div><div className="bal-strip-v" style={{ color: 'var(--income)' }}>{formatINR(totals.income)}</div></div>
+        <div className="bal-strip-div" />
+        <div className="bal-strip-item"><div className="bal-strip-l">Expenses</div><div className="bal-strip-v" style={{ color: 'var(--expense)' }}>{formatINR(totals.expense)}</div></div>
+        <div className="bal-strip-div" />
+        <div className="bal-strip-item"><div className="bal-strip-l">Net</div><div className="bal-strip-v">{formatINR(totals.income - totals.expense)}</div></div>
       </div>
       {data.map(m => {
         const isCurrentMonth = year === currentCalYear && m.mi === currentCalMonth;
         return (
-          <div key={m.mi} className={`month-row ${m.count===0?'month-row-empty':''} ${isCurrentMonth ? 'month-row-current' : ''}`} onClick={()=>m.count&&onMonthClick(year,m.mi)}>
+          <div key={m.mi} className={`month-row ${m.count === 0 ? 'month-row-empty' : ''} ${isCurrentMonth ? 'month-row-current' : ''}`} onClick={() => m.count && onMonthClick(year, m.mi)}>
             <div className="month-row-name">
               {MONTHS_F[m.mi]}
               {isCurrentMonth && <span className="month-current-badge">CURRENT</span>}
             </div>
-          {m.count === 0 ? <div className="month-row-none">—</div> : <>
-            <div className="month-row-vals">
-              {m.income  > 0 && <span className="month-row-inc">+{formatINR(m.income)}</span>}
-              {m.expense > 0 && <span className="month-row-exp">−{formatINR(m.expense)}</span>}
-            </div>
-            <div className={`month-row-net ${m.net>=0?'pos':'neg'}`}>{m.net>=0?'+':''}{formatINR(m.net)}</div>
-            <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" width="11" height="11"><path d="M9 18l6-6-6-6"/></svg>
-          </>}
-        </div>
+            {m.count === 0 ? <div className="month-row-none">—</div> : <>
+              <div className="month-row-vals">
+                {m.income > 0 && <span className="month-row-inc">+{formatINR(m.income)}</span>}
+                {m.expense > 0 && <span className="month-row-exp">−{formatINR(m.expense)}</span>}
+              </div>
+              <div className={`month-row-net ${m.net >= 0 ? 'pos' : 'neg'}`}>{m.net >= 0 ? '+' : ''}{formatINR(m.net)}</div>
+              <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" width="11" height="11"><path d="M9 18l6-6-6-6" /></svg>
+            </>}
+          </div>
         );
       })}
-      <div style={{height:80}}/>
+      <div style={{ height: 80 }} />
     </div>
   );
 }
@@ -775,44 +776,44 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
     el.setAttribute('spellcheck', 'true');
     el.setAttribute('autocapitalize', 'sentences');
   };
-  const [draftQuery,    setDraftQuery]    = useState('');
-  const [committedQuery,setCommittedQuery]= useState('');
-  const [isSearching,   setIsSearching]   = useState(false);
-  const [noteSugs,      setNoteSugs]      = useState([]);
+  const [draftQuery, setDraftQuery] = useState('');
+  const [committedQuery, setCommittedQuery] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+  const [noteSugs, setNoteSugs] = useState([]);
   const [selectedNoteIdx, setSelectedNoteIdx] = useState(-1);
-  const [showFilter,    setShowFilter]    = useState(false);
-  const [selAccts,      setSelAccts]      = useState(new Set());
-  const [selCats,       setSelCats]       = useState(new Set());
-  const [selPeriod,     setSelPeriod]     = useState('All');
-  const [periodOffset,  setPeriodOffset]  = useState(0); // for prev/next navigation
-  const [customFrom,    setFrom]          = useState('');
-  const [customTo,      setTo]            = useState('');
-  const [selected,      setSelected]      = useState(new Set());
-  const [multiMode,     setMultiMode]     = useState(false);
-  const [copyTxn,       setCopyTxn]       = useState(null);
+  const [showFilter, setShowFilter] = useState(false);
+  const [selAccts, setSelAccts] = useState(new Set());
+  const [selCats, setSelCats] = useState(new Set());
+  const [selPeriod, setSelPeriod] = useState('All');
+  const [periodOffset, setPeriodOffset] = useState(0); // for prev/next navigation
+  const [customFrom, setFrom] = useState('');
+  const [customTo, setTo] = useState('');
+  const [selected, setSelected] = useState(new Set());
+  const [multiMode, setMultiMode] = useState(false);
+  const [copyTxn, setCopyTxn] = useState(null);
 
   // Advanced Search Scope & Multi-Filter Query Builder
   const [scopeNotes, setScopeNotes] = useState(true);
-  const [scopeDesc, setScopeDesc]   = useState(true);
-  const [scopeTags, setScopeTags]   = useState(true);
-  const [minAmount, setMinAmount]   = useState('');
-  const [maxAmount, setMaxAmount]   = useState('');
+  const [scopeDesc, setScopeDesc] = useState(true);
+  const [scopeTags, setScopeTags] = useState(true);
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
   const [txnTypeFilter, setTxnTypeFilter] = useState('All'); // 'All' | 'Expense' | 'Income' | 'Transfer'
-  const [onlyWarranty, setOnlyWarranty]   = useState(false);
+  const [onlyWarranty, setOnlyWarranty] = useState(false);
 
   // Draft filter state for the Filter Sheet (staged until "Apply Filters" is clicked)
   const [draftScopeNotes, setDraftScopeNotes] = useState(true);
-  const [draftScopeDesc,  setDraftScopeDesc]  = useState(true);
-  const [draftScopeTags,  setDraftScopeTags]  = useState(true);
-  const [draftMinAmount,  setDraftMinAmount]  = useState('');
-  const [draftMaxAmount,  setDraftMaxAmount]  = useState('');
-  const [draftTxnType,    setDraftTxnType]    = useState('All');
-  const [draftWarranty,   setDraftWarranty]   = useState(false);
-  const [draftPeriod,     setDraftPeriod]     = useState('All');
-  const [draftFrom,       setDraftFrom]       = useState('');
-  const [draftTo,         setDraftTo]         = useState('');
-  const [draftAccts,      setDraftAccts]      = useState(new Set());
-  const [draftCats,       setDraftCats]       = useState(new Set());
+  const [draftScopeDesc, setDraftScopeDesc] = useState(true);
+  const [draftScopeTags, setDraftScopeTags] = useState(true);
+  const [draftMinAmount, setDraftMinAmount] = useState('');
+  const [draftMaxAmount, setDraftMaxAmount] = useState('');
+  const [draftTxnType, setDraftTxnType] = useState('All');
+  const [draftWarranty, setDraftWarranty] = useState(false);
+  const [draftPeriod, setDraftPeriod] = useState('All');
+  const [draftFrom, setDraftFrom] = useState('');
+  const [draftTo, setDraftTo] = useState('');
+  const [draftAccts, setDraftAccts] = useState(new Set());
+  const [draftCats, setDraftCats] = useState(new Set());
 
   const now = new Date();
 
@@ -841,7 +842,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
     if (fixedAccount) return accountSubAccounts;
     return (accounts || []).map(a => a?.name || a).filter(Boolean).sort();
   }, [fixedAccount, accountSubAccounts, accounts]);
-  const allCatNames  = useMemo(() => Object.keys(categories||{}).sort(), [categories]);
+  const allCatNames = useMemo(() => Object.keys(categories || {}).sort(), [categories]);
 
   // Handle back button interception hierarchy:
   // 1. If filter popup is open -> Android Back closes ONLY the filter popup
@@ -917,7 +918,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
       let y = now.getFullYear() + Math.floor(m / 12);
       m = ((m % 12) + 12) % 12;
       const start = new Date(y, m, 1);
-      const end   = new Date(y, m + 1, 0, 23, 59, 59);
+      const end = new Date(y, m + 1, 0, 23, 59, 59);
       return { start, end };
     }
     if (selPeriod === 'Yearly') {
@@ -937,10 +938,10 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
     if (!periodRange) return '';
     if (selPeriod === 'Weekly') {
       const s = periodRange.start, e = periodRange.end;
-      return `${s.getDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][s.getMonth()]} – ${e.getDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][e.getMonth()]}`;
+      return `${s.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][s.getMonth()]} – ${e.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][e.getMonth()]}`;
     }
     if (selPeriod === 'Monthly') {
-      return `${['January','February','March','April','May','June','July','August','September','October','November','December'][periodRange.start.getMonth()]} ${periodRange.start.getFullYear()}`;
+      return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][periodRange.start.getMonth()]} ${periodRange.start.getFullYear()}`;
     }
     if (selPeriod === 'Yearly') return `${periodRange.start.getFullYear()}`;
     if (selPeriod === 'FY') return `FY ${periodRange.start.getFullYear()}–${String(periodRange.end.getFullYear()).slice(2)}`;
@@ -1119,7 +1120,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
           if (clean && !isSystemTag(clean)) seen.add(clean.startsWith('#') ? clean : `#${clean}`);
         });
       }
-    } catch {}
+    } catch { }
 
     const defaults = ['#tax', '#personal', '#family', '#trip', '#impulse', '#work', '#medical'];
     defaults.forEach(d => seen.add(d));
@@ -1165,12 +1166,12 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
     }
   };
 
-  const toggleSel  = t => setSelected(p => { const s = new Set(p); s.has(t._id) ? s.delete(t._id) : s.add(t._id); return s; });
+  const toggleSel = t => setSelected(p => { const s = new Set(p); s.has(t._id) ? s.delete(t._id) : s.add(t._id); return s; });
   const toggleAcct = a => setSelAccts(p => { const s = new Set(p); s.has(a) ? s.delete(a) : s.add(a); return s; });
-  const toggleCat  = c => setSelCats(p  => { const s = new Set(p); s.has(c) ? s.delete(c) : s.add(c); return s; });
+  const toggleCat = c => setSelCats(p => { const s = new Set(p); s.has(c) ? s.delete(c) : s.add(c); return s; });
 
   const toggleDraftAcct = a => setDraftAccts(p => { const s = new Set(p); s.has(a) ? s.delete(a) : s.add(a); return s; });
-  const toggleDraftCat  = c => setDraftCats(p  => { const s = new Set(p); s.has(c) ? s.delete(c) : s.add(c); return s; });
+  const toggleDraftCat = c => setDraftCats(p => { const s = new Set(p); s.has(c) ? s.delete(c) : s.add(c); return s; });
 
   const openFilterSheet = () => {
     setDraftScopeNotes(scopeNotes);
@@ -1293,7 +1294,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
   }, [draftTxnType, draftMinAmount, draftMaxAmount, draftWarranty, draftPeriod, draftFrom, draftTo, draftAccts, draftCats]);
 
   const PERIODS = ['All', 'Weekly', 'Monthly', 'Yearly', 'FY', 'Custom'];
-  const canNav  = selPeriod !== 'All' && selPeriod !== 'Custom';
+  const canNav = selPeriod !== 'All' && selPeriod !== 'Custom';
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -1441,7 +1442,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
                 onClick={() => commitSearch()}
                 title="Search"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{width:15,height:15,flexShrink:0}}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ width: 15, height: 15, flexShrink: 0 }}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
               </button>
               <input ref={textInputRef} autoFocus type="text" className="search-input" value={draftQuery}
                 onChange={e => handleNoteInput(e.target.value)}
@@ -1486,7 +1487,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
                 }}
                 onBlur={() => setTimeout(() => setNoteSugs([]), 180)}
                 // Contract check: placeholder="Search note, category, account, ID…"
-                placeholder={fixedAccount ? (fixedSubAccount ? `Search in ${fixedAccount} › ${fixedSubAccount}…` : `Search in ${fixedAccount}…`) : "Search note, category, account, ID…"}/>
+                placeholder={fixedAccount ? (fixedSubAccount ? `Search in ${fixedAccount} › ${fixedSubAccount}…` : `Search in ${fixedAccount}…`) : "Search note, category, account, ID…"} />
               {(draftQuery || committedQuery) && (
                 <button
                   type="button"
@@ -1514,7 +1515,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
                 </button>
               )}
               {noteSugs.length > 0 && (
-                <div className="note-sug-list" style={{top:'calc(100% + 4px)'}}>
+                <div className="note-sug-list" style={{ top: 'calc(100% + 4px)' }}>
                   {noteSugs.map((s, idx) => (
                     <div
                       key={s}
@@ -1529,8 +1530,8 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
               )}
             </div>
             <button className="filter-btn mobile-only-filter-btn" onClick={openFilterSheet}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:15,height:15}}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-              {activeFilterCount > 0 && <span className="filter-active-dot"/>}
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{ width: 15, height: 15 }}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
+              {activeFilterCount > 0 && <span className="filter-active-dot" />}
             </button>
           </div>
 
@@ -1547,15 +1548,15 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
 
           {/* Multi-select summary bar */}
           {multiMode && <BulkSelectionBar selected={selected} setSelected={setSelected} selTotals={selTotals} allTxns={results}
-            onDone={()=>{setMultiMode(false);setSelected(new Set());}}
-            onDeleted={()=>{setMultiMode(false);setSelected(new Set());}} />}
+            onDone={() => { setMultiMode(false); setSelected(new Set()); }}
+            onDeleted={() => { setMultiMode(false); setSelected(new Set()); }} />}
 
           {/* Totals bar */}
           {!isSearching && hasQuery && results.length > 0 && (
             <div className="search-totals-bar">
-              <div className="search-total-item"><div className="search-total-l">Income</div><div className="search-total-v" style={{color:'var(--income)'}}>{formatINR(totals.inc)}</div></div>
-              <div className="search-total-item"><div className="search-total-l">Expenses</div><div className="search-total-v" style={{color:'var(--expense)'}}>{formatINR(totals.exp)}</div></div>
-              <div className="search-total-item"><div className="search-total-l">Transfer</div><div className="search-total-v" style={{color:'var(--transfer)'}}>{formatINR(totals.xfr)}</div></div>
+              <div className="search-total-item"><div className="search-total-l">Income</div><div className="search-total-v" style={{ color: 'var(--income)' }}>{formatINR(totals.inc)}</div></div>
+              <div className="search-total-item"><div className="search-total-l">Expenses</div><div className="search-total-v" style={{ color: 'var(--expense)' }}>{formatINR(totals.exp)}</div></div>
+              <div className="search-total-item"><div className="search-total-l">Transfer</div><div className="search-total-v" style={{ color: 'var(--transfer)' }}>{formatINR(totals.xfr)}</div></div>
               <div className="search-total-item"><div className="search-total-l">Count</div><div className="search-total-v">{results.length}</div></div>
             </div>
           )}
@@ -1608,9 +1609,9 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
                 backInterceptRef={backInterceptRef}
                 onLongPress={tt => { setMultiMode(true); setSelected(new Set([tt._id])); }}
                 onTap={multiMode ? () => toggleSel(t) : undefined}
-                onCopy={txn => setCopyTxn({ ...txn, _id: undefined })}/>
+                onCopy={txn => setCopyTxn({ ...txn, _id: undefined })} />
             ))}
-            <div style={{height: 80}}/>
+            <div style={{ height: 80 }} />
           </div>
         </div>
       </div>
@@ -1618,7 +1619,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
       {/* Filter sheet for mobile / small screens */}
       {showFilter && (
         <>
-          <div className="overlay" onClick={() => setShowFilter(false)}/>
+          <div className="overlay" onClick={() => setShowFilter(false)} />
           <div
             className="bottom-sheet"
             style={{
@@ -1632,7 +1633,7 @@ export function SearchView({ transactions, accounts, categories, onClose, backIn
               overflow: 'hidden'
             }}
           >
-            <div className="sheet-handle" style={{ marginTop: 12, marginBottom: 6, flexShrink: 0 }}/>
+            <div className="sheet-handle" style={{ marginTop: 12, marginBottom: 6, flexShrink: 0 }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 var(--page-px) 10px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
               <div style={{ fontWeight: 800, fontSize: '0.95rem' }}>Search &amp; Filter Options</div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowFilter(false)}>Close</button>
@@ -1724,7 +1725,7 @@ function SearchFilterControls({
   const displayAccts = applicableAccounts || allAcctNames;
   const displayCats = applicableCategories || allCatNames;
   const expenseCats = displayCats.filter(c => (categories?.[c]?.type || 'Expense') === 'Expense');
-  const incomeCats  = displayCats.filter(c => (categories?.[c]?.type || 'Expense') === 'Income');
+  const incomeCats = displayCats.filter(c => (categories?.[c]?.type || 'Expense') === 'Income');
 
   return (
     <div className={`search-filter-controls ${isDesktop ? 'desktop-panel' : 'sheet-panel'}`}>
@@ -1941,16 +1942,31 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
   const { transactions, accounts, categories } = state;
   const now = new Date();
 
-  const [viewMode,  setViewMode]  = useState('daily');
-  const [viewYear,  setViewYear]  = useState(now.getFullYear());
+  const [viewMode, setViewMode] = useState('daily');
+  const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
-  const [showCal,   setShowCal]   = useState(false);
+  const [showCal, setShowCal] = useState(false);
   const [selectedTargetDate, setSelectedTargetDate] = useState(null);
-  const [pickerY,   setPickerY]   = useState(now.getFullYear());
-  const [addDate,   setAddDate]   = useState(null);
-  const [selected,  setSelected]  = useState(new Set());
+  const [selectedBadgeDate, setSelectedBadgeDate] = useState(null);
+  const selectedLabelTimeoutRef = useRef(null);
+
+  const clearSelectedLabelTimer = useCallback(() => {
+    if (selectedLabelTimeoutRef.current) {
+      clearTimeout(selectedLabelTimeoutRef.current);
+      selectedLabelTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSelectedLabelTimer();
+    };
+  }, [clearSelectedLabelTimer]);
+  const [pickerY, setPickerY] = useState(now.getFullYear());
+  const [addDate, setAddDate] = useState(null);
+  const [selected, setSelected] = useState(new Set());
   const [multiMode, setMultiMode] = useState(false);
-  const [copyTxn,       setCopyTxn]       = useState(null);
+  const [copyTxn, setCopyTxn] = useState(null);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [syncInitialText, setSyncInitialText] = useState('');
 
@@ -2145,11 +2161,20 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
     const m = date.getMonth();
     const dateKey = toDDMMYYYY(date);
 
+    clearSelectedLabelTimer();
+
     setViewYear(y);
     setViewMonth(m);
     setViewMode('daily');
     setSelectedTargetDate(dateKey);
+    setSelectedBadgeDate(dateKey);
     setShowCal(false);
+
+    // After ~3 seconds, clear the temporary "Selected" badge/label while keeping the selected date active
+    selectedLabelTimeoutRef.current = setTimeout(() => {
+      setSelectedBadgeDate(null);
+      selectedLabelTimeoutRef.current = null;
+    }, 3000);
 
     setTimeout(() => {
       window.dispatchEvent(new CustomEvent('scroll-to-date', { detail: { dateKey, date } }));
@@ -2157,18 +2182,22 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
   };
 
   const prevMonth = () => {
+    clearSelectedLabelTimer();
     setSelectedTargetDate(null);
-    if(viewMonth===0){setViewMonth(11);setViewYear(y=>y-1);}else setViewMonth(m=>m-1);
+    setSelectedBadgeDate(null);
+    if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1); } else setViewMonth(m => m - 1);
   };
   const nextMonth = () => {
+    clearSelectedLabelTimer();
     setSelectedTargetDate(null);
-    if(viewMonth===11){setViewMonth(0);setViewYear(y=>y+1);}else setViewMonth(m=>m+1);
+    setSelectedBadgeDate(null);
+    if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1); } else setViewMonth(m => m + 1);
   };
   const swipe = useSwipe(nextMonth, prevMonth);
   // Only attach swipe handlers in daily mode and not in multiMode
   const swipeProps = viewMode === 'daily' && !multiMode ? swipe : {};
 
-  const monthTxns   = useMemo(() => transactions.filter(t=>{const d=parseDate(t.Date);return d.getFullYear()===viewYear&&d.getMonth()===viewMonth;}), [transactions,viewYear,viewMonth]);
+  const monthTxns = useMemo(() => transactions.filter(t => { const d = parseDate(t.Date); return d.getFullYear() === viewYear && d.getMonth() === viewMonth; }), [transactions, viewYear, viewMonth]);
   const monthTotals = useMemo(() => calcReportingTotals(monthTxns), [monthTxns]);
 
   const toggleSel = t => setSelected(p => { const s = new Set(p); s.has(t._id) ? s.delete(t._id) : s.add(t._id); return s; });
@@ -2210,8 +2239,8 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
     return calcSelectedTotals(monthTxns, selected);
   }, [monthTxns, selected]);
 
-  if (viewMode==='search') return (
-    <SearchView transactions={transactions} accounts={accounts} categories={categories} onClose={()=>setViewMode('daily')} backInterceptRef={backInterceptRef} onCopy={handleCopy} />
+  if (viewMode === 'search') return (
+    <SearchView transactions={transactions} accounts={accounts} categories={categories} onClose={() => setViewMode('daily')} backInterceptRef={backInterceptRef} onCopy={handleCopy} />
   );
 
   return (
@@ -2219,26 +2248,26 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
       {/* Row 1: [Daily | Monthly] on left, [📋 Paste | 🔍] on right */}
       <div className="txn-header">
         <div className="txn-view-tabs">
-          <button className={`txn-view-tab ${viewMode==='daily'?'active':''}`} onClick={()=>setViewMode('daily')}>Daily</button>
-          <button className={`txn-view-tab ${viewMode==='monthly'?'active':''}`} onClick={()=>setViewMode('monthly')}>Monthly</button>
+          <button className={`txn-view-tab ${viewMode === 'daily' ? 'active' : ''}`} onClick={() => setViewMode('daily')}>Daily</button>
+          <button className={`txn-view-tab ${viewMode === 'monthly' ? 'active' : ''}`} onClick={() => setViewMode('monthly')}>Monthly</button>
         </div>
         <div className="txn-header-actions">
           <GlobalSyncBadge mobile />
           <button className="txn-paste-btn" onClick={handleOpenSyncModal} title="Paste Transactions (Cross-Environment Sync)">
             <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" width="15" height="15">
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
             </svg>
             <span className="txn-paste-btn-lbl">Paste</span>
           </button>
-          <button className="txn-search-btn" onClick={()=>setViewMode('search')} title="Search Transactions">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          <button className="txn-search-btn" onClick={() => setViewMode('search')} title="Search Transactions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
           </button>
         </div>
       </div>
 
       {/* Row 2: Month navigator — Daily mode only */}
-      {viewMode==='daily' && (
+      {viewMode === 'daily' && (
         <div className="txn-month-row">
           <button className="pp-arrow" onClick={prevMonth} disabled={multiMode} style={multiMode ? { opacity: 0.3, cursor: 'default' } : {}}>‹</button>
           <button
@@ -2279,26 +2308,26 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
       )}
 
       {/* Row 3: Summary strip — Daily mode only */}
-      {viewMode==='daily' && (
+      {viewMode === 'daily' && (
         <div className="bal-strip">
-          <div className="bal-strip-item"><div className="bal-strip-l">Income</div><div className="bal-strip-v" style={{color:'var(--income)'}}>{formatINR(monthTotals.income)}</div></div>
-          <div className="bal-strip-div"/>
-          <div className="bal-strip-item"><div className="bal-strip-l">Expenses</div><div className="bal-strip-v" style={{color:'var(--expense)'}}>{formatINR(monthTotals.expense)}</div></div>
-          <div className="bal-strip-div"/>
-          <div className="bal-strip-item"><div className="bal-strip-l">Net</div><div className="bal-strip-v" style={{color:monthTotals.balance>=0?'var(--income)':'var(--expense)'}}>{monthTotals.balance>=0?'+':''}{formatINR(monthTotals.balance)}</div></div>
+          <div className="bal-strip-item"><div className="bal-strip-l">Income</div><div className="bal-strip-v" style={{ color: 'var(--income)' }}>{formatINR(monthTotals.income)}</div></div>
+          <div className="bal-strip-div" />
+          <div className="bal-strip-item"><div className="bal-strip-l">Expenses</div><div className="bal-strip-v" style={{ color: 'var(--expense)' }}>{formatINR(monthTotals.expense)}</div></div>
+          <div className="bal-strip-div" />
+          <div className="bal-strip-item"><div className="bal-strip-l">Net</div><div className="bal-strip-v" style={{ color: monthTotals.balance >= 0 ? 'var(--income)' : 'var(--expense)' }}>{monthTotals.balance >= 0 ? '+' : ''}{formatINR(monthTotals.balance)}</div></div>
         </div>
       )}
 
       {/* Transaction list (daily) or monthly list */}
-      {viewMode==='monthly' ? (
-        <MonthlyView transactions={transactions} year={viewYear} setYear={setViewYear} onMonthClick={(y,mi)=>{setViewYear(y);setViewMonth(mi);setViewMode('daily');}} onOpenDatePicker={()=>setShowCal(true)}/>
+      {viewMode === 'monthly' ? (
+        <MonthlyView transactions={transactions} year={viewYear} setYear={setViewYear} onMonthClick={(y, mi) => { setViewYear(y); setViewMonth(mi); setViewMode('daily'); }} onOpenDatePicker={() => setShowCal(true)} />
       ) : (
         <>
           {multiMode && <BulkSelectionBar selected={selected} setSelected={setSelected} selTotals={selTotals} allTxns={monthTxns}
-            onDone={()=>{setMultiMode(false);setSelected(new Set());}}
-            onDeleted={()=>{setMultiMode(false);setSelected(new Set());}} />}
+            onDone={() => { setMultiMode(false); setSelected(new Set()); }}
+            onDeleted={() => { setMultiMode(false); setSelected(new Set()); }} />}
           <div ref={scrollRef} className="txn-list" onScroll={handleScroll}>
-            {monthTxns.length===0
+            {monthTxns.length === 0
               ? (
                 <div className="empty-state">
                   <div className="empty-icon">📅</div>
@@ -2318,7 +2347,7 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
                   )}
                 </div>
               )
-              : <DateGroupedList isActive={isActive} txns={monthTxns} onDateTap={multiMode ? null : date=>setAddDate(date)} selected={selected} multiMode={multiMode} onLongPress={tt => { setMultiMode(true); setSelected(new Set([tt._id])); }} onTap={multiMode ? toggleSel : null} onToggleDate={handleToggleDate} backInterceptRef={backInterceptRef} onCopy={handleCopy} targetDateKey={selectedTargetDate} />
+              : <DateGroupedList isActive={isActive} txns={monthTxns} onDateTap={multiMode ? null : date => setAddDate(date)} selected={selected} multiMode={multiMode} onLongPress={tt => { setMultiMode(true); setSelected(new Set([tt._id])); }} onTap={multiMode ? toggleSel : null} onToggleDate={handleToggleDate} backInterceptRef={backInterceptRef} onCopy={handleCopy} targetDateKey={selectedTargetDate} selectedBadgeKey={selectedBadgeDate} />
             }
           </div>
         </>
@@ -2333,11 +2362,11 @@ export default function Transactions({ isActive, onAddTransaction, backIntercept
         onClose={() => setShowCal(false)}
       />
 
-      {addDate&&<AddTransaction prefillDate={addDate} onClose={()=>setAddDate(null)} onSaveAndContinue={() => setAddDate(addDate)} backInterceptRef={backInterceptRef}/>}
-      {copyTxn&&<AddTransaction 
+      {addDate && <AddTransaction prefillDate={addDate} onClose={() => setAddDate(null)} onSaveAndContinue={() => setAddDate(addDate)} backInterceptRef={backInterceptRef} />}
+      {copyTxn && <AddTransaction
         copyTransaction={copyTxn}
-        onClose={()=>setCopyTxn(null)} 
-        onSaveAndContinue={() => setCopyTxn({...copyTxn, _id: undefined})}
+        onClose={() => setCopyTxn(null)}
+        onSaveAndContinue={() => setCopyTxn({ ...copyTxn, _id: undefined })}
         backInterceptRef={backInterceptRef}
       />}
 

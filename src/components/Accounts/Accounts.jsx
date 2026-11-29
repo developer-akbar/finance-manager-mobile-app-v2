@@ -1731,13 +1731,17 @@ export default function Accounts({ backInterceptRef } = {}) {
       backInterceptRef.current = () => setShowDebtTracker(false);
     } else if (showStockManager) {
       backInterceptRef.current = () => setShowStockManager(false);
+    } else if (showInvestments) {
+      backInterceptRef.current = () => setShowInvestments(false);
+    } else if (showInvestmentPlans) {
+      backInterceptRef.current = () => setShowInvestmentPlans(false);
     } else if (drill) {
       backInterceptRef.current = () => { setDrill(null); setDrillSub(null); };
     } else {
       backInterceptRef.current = null;
     }
     return () => { if (backInterceptRef) backInterceptRef.current = null; };
-  }, [settlePrefill, showGroups, showOptimizer, showDebtTracker, showStockManager, drill, backInterceptRef]);
+  }, [settlePrefill, showGroups, showOptimizer, showDebtTracker, showStockManager, showInvestments, showInvestmentPlans, drill, backInterceptRef]);
 
   const { paidDueAlerts, dismissedDueAlerts, todayKey, markPaid, markDismissed } = useDueAlertState();
 
@@ -1784,22 +1788,7 @@ export default function Accounts({ backInterceptRef } = {}) {
     });
   };
 
-  // Register Android back intercept when drill-down, debt tracker or investments portfolio is open
-  useEffect(() => {
-    if (!backInterceptRef) return;
-    if (showDebtTracker) {
-      backInterceptRef.current = () => setShowDebtTracker(false);
-    } else if (showInvestments) {
-      backInterceptRef.current = () => setShowInvestments(false);
-    } else if (showInvestmentPlans) {
-      backInterceptRef.current = () => setShowInvestmentPlans(false);
-    } else if (drill) {
-      backInterceptRef.current = () => setDrill(null);
-    } else {
-      backInterceptRef.current = null;
-    }
-    return () => { if (backInterceptRef) backInterceptRef.current = null; };
-  }, [showDebtTracker, showInvestments, showInvestmentPlans, drill, backInterceptRef]);
+
 
 
   const shareMarketBalances = useMemo(() => calculateShareMarketBalances(transactions, state.brokerages, state.settings), [transactions, state.brokerages, state.settings]);
