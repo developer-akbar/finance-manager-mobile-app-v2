@@ -56,9 +56,14 @@ If you consume more than a single batch's remaining quantity (e.g., you have 11 
 
 ---
 
-## 4. Understanding Transactions & Stock Sync
+## 4. Understanding Transactions, Activity History & Stock Sync
 
-* **Physical vs. Financial**: The **Stock Inventory** tracks physical quantities (e.g., pieces, grams). The **Transactions list** tracks money paid or transferred.
-* **Editing Transactions**: Modifying or deleting a utilized stock transaction inside the standard **Transactions Edit** screen does not retroactively change the physical count in the inventory batch.
-* **Transaction Deletion / Restoring Stock**: When deleting or replacing a consumption transaction, FinMan automatically restores the exact quantities deducted back to **each** respective batch (using tag metadata: `#stock_ref_<itemId>:<qty>`). This prevents stock inflation or batch calculation errors.
-* **Tag Protection**: All system tags (`#stock`, `#consumed`, `#lent`, `#instalment`, `#stock_ref_<id>`) are automatically hidden from your transaction suggestions list to keep your tags selection screen clean and clutter-free.
+* **Physical vs. Financial**: The **Stock Inventory** tracks physical quantities (e.g., pieces, grams, liters with normalized packaging units and vulgar fraction display). The **Transactions list** tracks money paid or transferred.
+* **Stock Activity History Drawer (`StockActivityDrawer`)**: Clicking an item shows chronological running physical quantity balances across purchases, consumptions, lendings, returns, and instalment schedules without cross-talking between similarly named products.
+* **Editing vs. Deleting Stock Transactions**:
+  - Deleting a consumption/usage transaction inside the standard **Transactions** screen automatically parses `#stock_ref_<itemId>:<qty>` tags and restores exact quantities back to each originating batch (guarded by canonical product-name validation to prevent cross-product mismatches).
+  - Consumption edits reconcile linked inventory batches where deterministic `#stock_ref_` mappings exist; manual quantity overrides or unlinked edits should be verified inside **Stock Inventory → Activity**.
+* **Stock Lending Debt Separation (`stockLendingDebt.js`)**: Physical stock loans (`Stock → Lend`) are reconciled separately from cash loans and linked to repayments/returns via `#stock_debt_ref_<loanTxnId>[:<amount>]`.
+* **Tag Protection**: All system tags (`#stock`, `#consumed`, `#lent`, `#instalment`, `#stock_ref_<id>`, `#stock_debt_ref_<id>`) are automatically hidden from your transaction tag suggestions list to keep your selection UI clean.
+
+> For formal invariants and FIFO calculation rules, see [BUSINESS-RULES.md](./BUSINESS-RULES.md).
