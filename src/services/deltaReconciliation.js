@@ -771,6 +771,52 @@ async function _reconcilePeerEvents(peerDeviceId, limit, signal = null) {
 /**
  * Reconciles a single atomic logical bundle inside ONE database transaction.
  */
+/**
+ * Checks whether an unbundled UPDATE event is safely superseded by a continuous,
+ * unbroken chain of later staged UPDATEs for the same entity whose terminal
+ * new_checksum already matches the local entity's canonical checksum.
+ */
+export async function isSafelySupersededSingleUpdate(db, event, localEntity, localChecksum) {
+  if (!db || !event || event.operation !== DELTA_OPERATION.UPDATE || event.bundle_id) {
+    return false;
+  }
+  if (!localEntity || !localChecksum || !event.new_checksum) {
+    return false;
+  }
+
+  const res = await db.query(
+    'SELECT sequence, collection, entity_id, operation, base_checksum, new_checksum FROM sync_staged_events WHERE device_id = ?',
+    [event.device_id]
+  );
+  const laterEvents = (res?.values || [])
+    .filter(
+      (r) =>
+        Number(r.sequence) > Number(event.sequence) &&
+        r.collection === event.collection &&
+        r.entity_id === event.entity_id
+    )
+    .sort((a, b) => Number(a.sequence) - Number(b.sequence));
+
+  if (laterEvents.length === 0) {
+    return false;
+  }
+
+  let expectedBase = event.new_checksum;
+  let terminal = null;
+  for (const next of laterEvents) {
+    if (next.operation !== DELTA_OPERATION.UPDATE) {
+      return false;
+    }
+    if (!next.base_checksum || next.base_checksum !== expectedBase) {
+      return false;
+    }
+    expectedBase = next.new_checksum;
+    terminal = next;
+  }
+
+  return Boolean(terminal && terminal.new_checksum && localChecksum === terminal.new_checksum);
+}
+
 async function _reconcileBundleAtomically(bundle) {
   const db = getDB();
   const rawIdb = getRawIDB();
@@ -878,6 +924,69 @@ async function _reconcileBundleAtomically(bundle) {
         allIdempotent = false;
         continue;
       } else {
+        // Check if this resolution event references an already-resolved conflict
+        let alreadyResolvedConf = null;
+        if (event.resolved_conflict_id) {
+          const resByConfId = await db.query(
+            'SELECT * FROM sync_conflicts WHERE conflict_id = ? AND status = ?',
+            [event.resolved_conflict_id, CONFLICT_STATUS.RESOLVED]
+          );
+          alreadyResolvedConf = resByConfId.values?.[0] || null;
+        }
+        if (!alreadyResolvedConf && event.resolved_event_id) {
+          const resByEvtId = await db.query(
+            'SELECT * FROM sync_conflicts WHERE event_id = ? AND status = ?',
+            [event.resolved_event_id, CONFLICT_STATUS.RESOLVED]
+          );
+          alreadyResolvedConf = resByEvtId.values?.[0] || null;
+        }
+
+        const hasValidRemoteAcceptRemoteMetadata =
+          event.resolution_type === CONFLICT_RESOLUTION.ACCEPT_REMOTE &&
+          typeof event.resolved_event_id === 'string' &&
+          event.resolved_event_id.trim().length > 0 &&
+          typeof event.resolved_conflict_id === 'string' &&
+          event.resolved_conflict_id.trim().length > 0 &&
+          typeof storeName === 'string' &&
+          storeName.trim().length > 0 &&
+          typeof entityId === 'string' &&
+          entityId.trim().length > 0 &&
+          (op !== DELTA_OPERATION.UPDATE || (event.payload && event.payload.id === entityId));
+
+        if (alreadyResolvedConf || hasValidRemoteAcceptRemoteMetadata) {
+          const singularStore = storeName.replace(/s$/, '');
+          const tombstoneMatchesEntity =
+            localTombstone &&
+            localTombstone.id === entityId &&
+            (localTombstone.entity_type === storeName || localTombstone.entity_type === singularStore);
+          const tombstoneChecksumValid =
+            localTombstone &&
+            (localTombstone.deleted_checksum
+              ? Boolean(hBase && localTombstone.deleted_checksum === hBase)
+              : Boolean(alreadyResolvedConf || (hasValidRemoteAcceptRemoteMetadata && hBase)));
+
+          if (
+            op === DELTA_OPERATION.DELETE &&
+            !localEntity &&
+            tombstoneMatchesEntity &&
+            tombstoneChecksumValid
+          ) {
+            item.decision = 'NOOP_IDEMPOTENT';
+            item.alreadyResolvedConflict = true;
+            allClean = false;
+            continue;
+          }
+          if (
+            op === DELTA_OPERATION.UPDATE &&
+            (await isSafelySupersededSingleUpdate(db, event, localEntity, localChecksum))
+          ) {
+            item.decision = 'NOOP_SUPERSEDED';
+            item.alreadyResolvedConflict = true;
+            allClean = false;
+            continue;
+          }
+        }
+
         // Precondition not satisfied for resolution
         item.decision = 'BLOCKED_RESOLUTION_DEPENDENCY';
         allClean = false;
@@ -949,6 +1058,11 @@ async function _reconcileBundleAtomically(bundle) {
           item.event.payload = safeMerge.mergedPayload;
           allIdempotent = false;
         } else {
+          if (await isSafelySupersededSingleUpdate(db, event, localEntity, localChecksum)) {
+            item.decision = 'NOOP_SUPERSEDED';
+            allClean = false;
+            continue;
+          }
           // Concurrent edit divergence
           allClean = false;
           allIdempotent = false;
@@ -1082,7 +1196,7 @@ async function _reconcileBundleAtomically(bundle) {
               }
             };
           }
-        } else if (item.event.resolved_event_id || item.event.resolution_type) {
+        } else if (!item.alreadyResolvedConflict && (item.event.resolved_event_id || item.event.resolution_type)) {
           // Resolution arrived before original conflict: persist durable resolution record in sync_conflicts
           confStore.put({
             conflict_id: item.event.resolved_conflict_id || uuid(),
@@ -1118,48 +1232,62 @@ async function _reconcileBundleAtomically(bundle) {
       tx.onabort = () => reject(new Error('Transaction aborted during bundle reconciliation'));
     });
   } else {
-    // SQLite Transaction
+    // SQLite Atomic Bundle Transaction
+    const statements = [];
+    const tableColsCache = new Map();
+
     for (const item of evaluationList) {
       if (item.decision === 'APPLY_INSERT' || item.decision === 'APPLY_UPDATE' || item.decision === 'APPLY_RECREATE') {
         const payload = mergeProvenanceProtectedPayload(item.localEntity, item.event.payload);
         const rawCols = Object.keys(payload);
-        const tableCols = await getTableColumns(db, item.storeName);
+        if (!tableColsCache.has(item.storeName)) {
+          tableColsCache.set(item.storeName, await getTableColumns(db, item.storeName));
+        }
+        const tableCols = tableColsCache.get(item.storeName);
         const cols = (tableCols && tableCols.size > 0)
           ? rawCols.filter(c => tableCols.has(c.toLowerCase()))
           : rawCols;
         if (cols.length > 0) {
           const placeholders = cols.map(() => '?').join(',');
           const vals = cols.map(c => typeof payload[c] === 'object' && payload[c] !== null ? JSON.stringify(payload[c]) : payload[c]);
-          await db.run(
-            `INSERT OR REPLACE INTO ${item.storeName} (${cols.join(',')}) VALUES (${placeholders})`,
-            vals
-          );
+          statements.push({
+            statement: `INSERT OR REPLACE INTO ${item.storeName} (${cols.join(',')}) VALUES (${placeholders})`,
+            values: vals
+          });
         }
         if (item.decision === 'APPLY_RECREATE') {
-          await db.run('DELETE FROM sync_tombstones WHERE id = ?', [item.entityId]);
+          statements.push({
+            statement: 'DELETE FROM sync_tombstones WHERE id = ?',
+            values: [item.entityId]
+          });
         }
       } else if (item.decision === 'APPLY_DELETE') {
-        await db.run(`DELETE FROM ${item.storeName} WHERE ${item.keyField} = ?`, [item.entityId]);
-        await db.run(
-          'INSERT OR REPLACE INTO sync_tombstones (id, entity_type, deleted_at, generation, deleted_checksum) VALUES (?, ?, ?, ?, ?)',
-          [item.entityId, item.storeName, now, item.event.tombstone_generation || 1, item.event.base_checksum]
-        );
+        statements.push({
+          statement: `DELETE FROM ${item.storeName} WHERE ${item.keyField} = ?`,
+          values: [item.entityId]
+        });
+        statements.push({
+          statement: 'INSERT OR REPLACE INTO sync_tombstones (id, entity_type, deleted_at, generation, deleted_checksum) VALUES (?, ?, ?, ?, ?)',
+          values: [item.entityId, item.storeName, now, item.event.tombstone_generation || 1, item.event.base_checksum]
+        });
       }
 
       if (item.activeConflictToResolve) {
-        await db.run(
-          'UPDATE sync_conflicts SET status = ?, resolution = ?, resolved_at = ? WHERE conflict_id = ?',
-          [CONFLICT_STATUS.RESOLVED, item.event.resolution_type || 'REMOTE_RESOLUTION', now, item.activeConflictToResolve.conflict_id]
-        );
+        statements.push({
+          statement: 'UPDATE sync_conflicts SET status = ?, resolution = ?, resolved_at = ? WHERE conflict_id = ?',
+          values: [CONFLICT_STATUS.RESOLVED, item.event.resolution_type || 'REMOTE_RESOLUTION', now, item.activeConflictToResolve.conflict_id]
+        });
         const supersededEventId = item.activeConflictToResolve.event_id || item.event.resolved_event_id;
         if (supersededEventId) {
-          await _updateStagedEventStatus(supersededEventId, RECONCILIATION_STATUS.RECONCILED_SUPERSEDED);
+          statements.push({
+            statement: 'UPDATE sync_staged_events SET status = ? WHERE event_id = ?',
+            values: [RECONCILIATION_STATUS.RECONCILED_SUPERSEDED, supersededEventId]
+          });
         }
-      } else if (item.event.resolved_event_id || item.event.resolution_type) {
-        // Resolution arrived before original conflict: persist durable resolution record in sync_conflicts
-        await db.run(
-          'INSERT OR REPLACE INTO sync_conflicts (conflict_id, collection, entity_id, conflict_type, peer_device_id, event_id, package_id, base_checksum, local_checksum, remote_checksum, local_payload, remote_payload, status, resolution, created_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
+      } else if (!item.alreadyResolvedConflict && (item.event.resolved_event_id || item.event.resolution_type)) {
+        statements.push({
+          statement: 'INSERT OR REPLACE INTO sync_conflicts (conflict_id, collection, entity_id, conflict_type, peer_device_id, event_id, package_id, base_checksum, local_checksum, remote_checksum, local_payload, remote_payload, status, resolution, created_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          values: [
             item.event.resolved_conflict_id || uuid(),
             item.storeName,
             item.entityId,
@@ -1177,10 +1305,34 @@ async function _reconcileBundleAtomically(bundle) {
             now,
             now
           ]
-        );
+        });
       }
 
-      await _updateStagedEventStatus(item.event.event_id, RECONCILIATION_STATUS.RECONCILED_CLEAN);
+      statements.push({
+        statement: 'UPDATE sync_staged_events SET status = ? WHERE event_id = ?',
+        values: [RECONCILIATION_STATUS.RECONCILED_CLEAN, item.event.event_id]
+      });
+    }
+
+    if (statements.length > 0) {
+      if (typeof db.executeSet === 'function') {
+        await db.executeSet(statements);
+      } else {
+        await db.run('BEGIN IMMEDIATE');
+        try {
+          for (const s of statements) {
+            await db.run(s.statement, s.values);
+          }
+          await db.run('COMMIT');
+        } catch (err) {
+          try {
+            await db.run('ROLLBACK');
+          } catch (_) {
+            // Preserve original bundle failure
+          }
+          throw err;
+        }
+      }
     }
   }
 
