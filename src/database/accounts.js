@@ -95,8 +95,9 @@ export const replaceAccounts = async (list, opts = {}) => {
     const subs = a.subAccounts || [];
     for (let j = 0; j < subs.length; j++) {
       const s = subs[j];
-      const sId = typeof s === 'object' ? (s.id || uuid()) : uuid();
       const sName = typeof s === 'object' ? s.name : s;
+      const existingSub = curSubs.find(cs => cs.account_id === parentId && String(cs.name || '').trim().toLowerCase() === String(sName || '').trim().toLowerCase());
+      const sId = typeof s === 'object' ? (s.id || existingSub?.id || uuid()) : (existingSub?.id || uuid());
       newSubRows.push({
         id: sId,
         name: sName,

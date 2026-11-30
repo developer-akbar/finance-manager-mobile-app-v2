@@ -84,6 +84,17 @@ async function getRawRecords() {
 
   if (!raw) return [];
 
+  // If retrieved from DB and localStorage is available, guarantee localStorage cache is re-seeded
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const currentLocal = localStorage.getItem(SETTINGS_KEY_SAVED_EMI);
+      const strVal = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      if (currentLocal !== strVal) {
+        localStorage.setItem(SETTINGS_KEY_SAVED_EMI, strVal);
+      }
+    } catch {}
+  }
+
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return Array.isArray(parsed) ? parsed : [];

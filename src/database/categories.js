@@ -49,9 +49,10 @@ export const replaceCategories = async (list, opts = {}) => {
     const subs = cat.subcategories || [];
     for (let j = 0; j < subs.length; j++) {
       const sub = subs[j];
-      const sId = typeof sub === 'object' ? (sub.id || uuid()) : uuid();
       const sName = typeof sub === 'object' ? sub.name : sub;
       const sOrder = typeof sub === 'object' && sub.sortOrder !== undefined ? sub.sortOrder : j;
+      const existingSub = curSubs.find(cs => cs.category_id === catId && String(cs.name || '').trim().toLowerCase() === String(sName || '').trim().toLowerCase());
+      const sId = typeof sub === 'object' ? (sub.id || existingSub?.id || uuid()) : (existingSub?.id || uuid());
 
       newSubRows.push({
         id: sId,

@@ -33,6 +33,7 @@ import { v4 as uuid } from 'uuid';
 import { parseDate } from '../utils/format.js';
 import { reconcileHistoricalCharges } from '../utils/brokerageAccounting.js';
 import { txnObjectToDBRow, invTxnObjectToDBRow } from '../services/cloudSyncEngine.js';
+import { executeSafeRestore, createPreRestoreSafetySnapshot } from '../services/restoreEngine.js';
 
 const Ctx = createContext(null);
 export const useApp = () => { const c = useContext(Ctx); if (!c) throw new Error('useApp outside AppProvider'); return c; };
@@ -65,22 +66,28 @@ const sortTransactions = (txns) => {
 };
 
 
-// Categories in state: { CatName: { type:'Expense'|'Income', subcategories:['sub1',...] } }
+// Categories in state: { CatName: { id, type:'Expense'|'Income', subcategories:['sub1',...] } }
 const catsArrToObj = (arr) => {
   const o = {};
   for (const c of (arr || [])) {
-    o[c.name] = { type: c.type || 'Expense', subcategories: (c.subcategories || []).map(s => s.name || s) };
+    o[c.name] = {
+      id: c.id,
+      type: c.type || 'Expense',
+      sortOrder: c.sortOrder,
+      subcategories: (c.subcategories || []).map(s => typeof s === 'string' ? s : (s.name || ''))
+    };
   }
   return o;
 };
 const catsObjToArr = (obj) => {
   if (Array.isArray(obj)) return obj;
   return Object.entries(obj || {}).map(([name, d], i) => ({
+    id: d?.id,
     name,
-    type: d.type || 'Expense',
-    sortOrder: d.sortOrder !== undefined ? d.sortOrder : i,
-    subcategories: Array.from(d.subcategories || d.subs || []).map((s, si) =>
-      typeof s === 'string' ? { name: s, sortOrder: si } : { name: s.name || '', sortOrder: s.sortOrder !== undefined ? s.sortOrder : si }
+    type: d?.type || 'Expense',
+    sortOrder: d?.sortOrder !== undefined ? d.sortOrder : i,
+    subcategories: Array.from(d?.subcategories || d?.subs || []).map((s, si) =>
+      typeof s === 'string' ? { name: s, sortOrder: si } : { id: s.id, name: s.name || '', sortOrder: s.sortOrder !== undefined ? s.sortOrder : si }
     ),
   }));
 };
@@ -967,18 +974,40 @@ export function AppProvider({ children }) {
 
   const importData = async (rows, mode = 'override', backupData = null) => {
     const isOverride = (mode === 'override');
-    const dbCount = isOverride ? 0 : await getTransactionCount();
-    const isFirstImport = dbCount === 0;
     cancelRef.current = false;
-    const total = rows.length;
+    const total = (rows && rows.length) || (backupData?.transactions?.length || 0);
     dispatch({ type:'SET_IMPORT', payload:{ processed:0, total, startTime:Date.now() } });
 
+    // 1. Full FinMan Backup (.finman or JSON backup) in Override mode -> Route through Safe Staged Restore Engine
+    if (backupData && isOverride) {
+      try {
+        const restoreResult = await executeSafeRestore(backupData, { mode: 'override', db: getDB() });
+        dispatch({ type:'SET_IMPORT', payload:null });
+        await load();
+        return {
+          imported: (restoreResult.recordCounts?.transactions || 0) + (restoreResult.recordCounts?.investment_transactions || 0),
+          skipped: 0,
+          cancelled: false,
+          safetySnapshot: restoreResult.safetySnapshot,
+          reconciliation: restoreResult.reconciliation
+        };
+      } catch (err) {
+        dispatch({ type:'SET_IMPORT', payload:null });
+        throw err;
+      }
+    }
+
+    const dbCount = isOverride ? 0 : await getTransactionCount();
+    const isFirstImport = dbCount === 0;
+
     if (isOverride) {
+      // Capture safety snapshot before destructive deletion even for CSV overrides
+      await createPreRestoreSafetySnapshot(getDB()).catch(() => {});
       await deleteAllTransactions();
       await setSetting('sub_accounts_migrated_v2', 'false');
     }
 
-    // 1. Full FinMan Backup (.finman or JSON backup)
+    // 2. Full FinMan Backup in Merge mode or Legacy Fallback
     if (backupData) {
       if (isOverride) {
         // OVERRIDE: Replace all accounts, groups, mapping, categories, budgets, recurring rules exclusively from backup

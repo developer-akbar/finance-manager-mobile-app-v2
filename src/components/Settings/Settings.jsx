@@ -6,6 +6,7 @@ import ReportGenerator from '../Reports/ReportGenerator.jsx';
 import WarrantyLocker from '../Accounts/WarrantyLocker.jsx';
 import GroupSplitManager from '../Groups/GroupSplitManager.jsx';
 import { encryptBackupData, decryptBackupData } from '../../utils/cryptoBackup.js';
+import { buildFullBackupPayload } from '../../services/backupEngine.js';
 import { getDB } from '../../database/db.js';
 import { v4 as uuid } from 'uuid';
 import { parseTradebook, parseLedger, parseHoldings, parseDividends } from '../../utils/brokerageAdapters.js';
@@ -2199,28 +2200,34 @@ function DataManager({ onBack, onOpenCloudSync }) {
   const MAX_BACKUPS = 3;
 
   const buildBackupPayload = async () => {
-    let inventory = [];
+    return await buildFullBackupPayload();
+  };
+
+  const exportNativeSQLite = async () => {
     try {
       const db = getDB();
-      const res = await db.query('SELECT * FROM inventory', []);
-      inventory = res.values || [];
-    } catch (e) {
-      console.error('Failed to export stock inventory:', e);
+      if (!db.isNativeSQLite && typeof db.createNativeBackup !== 'function') {
+        setStatus({ type: 'error', msg: 'Native SQLite snapshot is only available in native Android environment. Use Export Plain Backup (JSON) instead.' });
+        return;
+      }
+      const now = new Date();
+      const dateStr = now.toISOString().split('T')[0];
+      const filename = `finman_sqlite_${dateStr}.db`;
+      const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform?.());
+      let targetPath = filename;
+      if (isNative) {
+        try {
+          const { Filesystem, Directory } = await import('@capacitor/filesystem');
+          const uriRes = await Filesystem.getUri({ directory: Directory.Documents, path: filename });
+          targetPath = uriRes.uri.replace('file://', '');
+        } catch {}
+      }
+      setStatus({ type: 'info', msg: 'Creating verified SQLite snapshot with WAL checkpoint...' });
+      const res = await db.createNativeBackup(targetPath);
+      setStatus({ type: 'success', msg: `✓ Native SQLite snapshot verified & saved (${res.counts?.transactions || 0} txns, ${res.counts?.accounts || 0} accounts) — ${filename}` });
+    } catch (err) {
+      setStatus({ type: 'error', msg: `SQLite snapshot failed: ${err.message}` });
     }
-    return {
-      _finman_backup: true,
-      version: '2.3.0',
-      exportedAt: new Date().toISOString(),
-      transactions,
-      accounts: accounts || [],
-      accountGroups: accountGroups || [],
-      accountMapping: accountMapping || [],
-      categories: categories || {},
-      budgets: budgets || [],
-      recurringRules: recurringRules || [],
-      customTags: state.settings?.customTags || '',
-      inventory
-    };
   };
 
   const runBackupNow = async () => {
@@ -2509,6 +2516,10 @@ function DataManager({ onBack, onOpenCloudSync }) {
           <div className="dm-row" onClick={exportJSON}>
             <div className="dm-row-icon">🗃️</div>
             <div className="dm-row-content"><div className="dm-row-title">Export Plain Backup (JSON)</div><div className="dm-row-sub">Transactions + accounts, groups, categories · re-importable</div></div>
+          </div>
+          <div className="dm-row" onClick={exportNativeSQLite}>
+            <div className="dm-row-icon">🗄️</div>
+            <div className="dm-row-content"><div className="dm-row-title">Export Native SQLite Snapshot (.db)</div><div className="dm-row-sub">Consistent point-in-time binary database with WAL checkpoint</div></div>
           </div>
           <div className="dm-row" onClick={exportCSV}>
             <div className="dm-row-icon">📊</div>

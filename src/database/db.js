@@ -763,19 +763,23 @@ export const attachNativeBackupMethods = (db) => {
       }
     }
 
-    // Capture pre-backup table counts for integrity validation
-    const [txCountRes, invCountRes, acctCountRes, catCountRes] = await Promise.all([
-      db.query('SELECT count(*) as count FROM transactions').catch(() => ({ values: [{ count: 0 }] })),
-      db.query('SELECT count(*) as count FROM investment_transactions').catch(() => ({ values: [{ count: 0 }] })),
-      db.query('SELECT count(*) as count FROM accounts').catch(() => ({ values: [{ count: 0 }] })),
-      db.query('SELECT count(*) as count FROM categories').catch(() => ({ values: [{ count: 0 }] }))
-    ]);
-    const expectedCounts = {
-      transactions: txCountRes.values?.[0]?.count ?? 0,
-      investment_transactions: invCountRes.values?.[0]?.count ?? 0,
-      accounts: acctCountRes.values?.[0]?.count ?? 0,
-      categories: catCountRes.values?.[0]?.count ?? 0
-    };
+    // Capture pre-backup table counts across all core stores for integrity validation
+    const ALL_CORE_TABLES = [
+      'transactions', 'investment_transactions', 'accounts', 'sub_accounts',
+      'account_groups', 'account_mapping', 'categories', 'subcategories',
+      'budgets', 'recurring_rules', 'inventory', 'brokerages',
+      'investment_plans', 'transaction_bookmarks', 'settings'
+    ];
+
+    const expectedCounts = {};
+    await Promise.all(ALL_CORE_TABLES.map(async (tbl) => {
+      try {
+        const res = await db.query(`SELECT count(*) as count FROM ${tbl}`);
+        expectedCounts[tbl] = res.values?.[0]?.count ?? 0;
+      } catch {
+        expectedCounts[tbl] = 0;
+      }
+    }));
 
     const tempPath = options.tempPath || `${targetPath}.tmp_${Date.now()}`;
 
@@ -795,34 +799,41 @@ export const attachNativeBackupMethods = (db) => {
       await execNonTransactional(`VACUUM INTO '${tempPath}';`);
 
       // Self-validate backup by attaching it outside any transaction
+      let integrityStatus = 'ok';
+      let foreignKeyViolations = 0;
       try {
         await execNonTransactional(`ATTACH DATABASE '${tempPath}' AS verify_bkp;`);
 
         const integrityRes = await db.query('PRAGMA verify_bkp.integrity_check;');
-        const integrityStatus = integrityRes.values?.[0]?.integrity_check || integrityRes.values?.[0]?.['integrity_check'] || '';
+        integrityStatus = integrityRes.values?.[0]?.integrity_check || integrityRes.values?.[0]?.['integrity_check'] || '';
         if (integrityStatus.toLowerCase() !== 'ok') {
           throw new Error(`Backup database integrity check failed: ${integrityStatus}`);
         }
 
-        const [bTxRes, bInvRes, bAcctRes, bCatRes] = await Promise.all([
-          db.query('SELECT count(*) as count FROM verify_bkp.transactions'),
-          db.query('SELECT count(*) as count FROM verify_bkp.investment_transactions'),
-          db.query('SELECT count(*) as count FROM verify_bkp.accounts'),
-          db.query('SELECT count(*) as count FROM verify_bkp.categories')
-        ]);
+        try {
+          const fkRes = await db.query('PRAGMA verify_bkp.foreign_key_check;');
+          foreignKeyViolations = (fkRes.values || []).length;
+          if (foreignKeyViolations > 0) {
+            console.warn(`Foreign key check warning on backup: ${foreignKeyViolations} violation(s) detected.`);
+          }
+        } catch (fkErr) {
+          console.warn('Foreign key check skipped on backup:', fkErr?.message);
+        }
 
-        const backupCounts = {
-          transactions: bTxRes.values?.[0]?.count ?? 0,
-          investment_transactions: bInvRes.values?.[0]?.count ?? 0,
-          accounts: bAcctRes.values?.[0]?.count ?? 0,
-          categories: bCatRes.values?.[0]?.count ?? 0
-        };
+        const backupCounts = {};
+        await Promise.all(ALL_CORE_TABLES.map(async (tbl) => {
+          try {
+            const res = await db.query(`SELECT count(*) as count FROM verify_bkp.${tbl}`);
+            backupCounts[tbl] = res.values?.[0]?.count ?? 0;
+          } catch {
+            backupCounts[tbl] = 0;
+          }
+        }));
 
-        if (backupCounts.transactions !== expectedCounts.transactions ||
-            backupCounts.investment_transactions !== expectedCounts.investment_transactions ||
-            backupCounts.accounts !== expectedCounts.accounts ||
-            backupCounts.categories !== expectedCounts.categories) {
-          throw new Error(`Backup validation count mismatch: expected txns=${expectedCounts.transactions}, got ${backupCounts.transactions}`);
+        for (const tbl of ALL_CORE_TABLES) {
+          if (backupCounts[tbl] !== expectedCounts[tbl]) {
+            throw new Error(`Backup validation count mismatch on ${tbl}: expected ${expectedCounts[tbl]}, got ${backupCounts[tbl]}`);
+          }
         }
       } finally {
         try {
@@ -844,6 +855,8 @@ export const attachNativeBackupMethods = (db) => {
         backupPath: finalPath,
         durationMs,
         counts: expectedCounts,
+        integrityStatus: 'ok',
+        foreignKeyViolations,
         verified: true
       };
     } catch (err) {
