@@ -8,6 +8,12 @@
 
 export const CANONICALIZATION_VERSION = 1;
 
+// Provenance columns that SQLite stores as DEFAULT NULL when unset while Web IndexedDB omits them
+const OMIT_IF_NULL_PROVENANCE_KEYS = new Set([
+  'created_by_provenance',
+  'updated_by_provenance',
+]);
+
 // Ephemeral UI and transient properties that must never pollute distributed checksums
 const EXCLUDED_EPHEMERAL_KEYS = new Set([
   '_ui_selected',
@@ -144,6 +150,7 @@ export function canonicalizeValue(val, key = '') {
       if (EXCLUDED_EPHEMERAL_KEYS.has(k)) continue;
       const childVal = val[k];
       if (childVal === undefined) continue; // Omit undefined keys
+      if (OMIT_IF_NULL_PROVENANCE_KEYS.has(k) && childVal === null) continue; // Omit unset SQLite NULL provenance
 
       if (isRegularTxn && INVESTMENT_SCHEMA_KEYS.has(k)) {
         const isDefaultVal = childVal === 0 || childVal === '0' || childVal === '' || childVal === null || childVal === 'ACTUAL';
