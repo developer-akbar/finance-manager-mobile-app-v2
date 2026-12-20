@@ -479,6 +479,7 @@ export async function uploadPendingDeltas(opts) {
           end_sequence: payload.end_sequence,
           event_count: payload.event_count,
           package_checksum: encryptedContainer.package_checksum,
+          base_snapshot_id: baseSnapshotId,
           created_at: new Date().toISOString()
         });
       }
@@ -656,6 +657,100 @@ export async function pullPeerDeltas(opts) {
   const stagedPackageIds = new Set();
   let stagedPackagesCount = 0;
   let stagedEventsCount = 0;
+  const blockedSequenceGaps = [];
+
+  const recoverOrphanDrivePackagesForPeer = async ({
+    peerDeviceId,
+    expectedStartSeq,
+    gapCeilingSeq,
+    isCreator
+  }) => {
+    const prefix = `pkg_${peerDeviceId}_`;
+    let candidateFiles = [];
+    try {
+      if (driveClient?.findFiles) {
+        const found = await driveClient.findFiles({});
+        candidateFiles = (found || []).filter(f => typeof f?.name === 'string' && f.name.startsWith(prefix) && f.name.endsWith('.pkg'));
+      } else if (driveClient?.findAppDataFiles) {
+        candidateFiles = (await driveClient.findAppDataFiles(`name contains '${prefix}' and trashed = false`, accessToken)) || [];
+      } else if (driveClient?.listAppDataFiles) {
+        const listed = await driveClient.listAppDataFiles(accessToken);
+        candidateFiles = (listed || []).filter(f => typeof f?.name === 'string' && f.name.startsWith(prefix) && f.name.endsWith('.pkg'));
+      } else if (accessToken) {
+        const { findAppDataFiles } = await import('./googleDriveSync.js');
+        candidateFiles = (await findAppDataFiles(`name contains '${prefix}' and trashed = false`, accessToken)) || [];
+      }
+    } catch {
+      return expectedStartSeq - 1;
+    }
+
+    const parsedCandidates = [];
+    const seqRegex = new RegExp(`^pkg_${peerDeviceId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_(\\d+)_(\\d+)\\.pkg$`);
+    for (const f of candidateFiles) {
+      if (!f?.id || !f?.name) continue;
+      const m = f.name.match(seqRegex);
+      const sSeq = m ? Number(m[1]) : Number(f.appProperties?.start_sequence || 0);
+      const eSeq = m ? Number(m[2]) : Number(f.appProperties?.end_sequence || 0);
+      if (!sSeq || !eSeq || eSeq < expectedStartSeq || sSeq >= gapCeilingSeq) continue;
+      parsedCandidates.push({ file: f, startSeq: sSeq, endSeq: eSeq });
+    }
+
+    parsedCandidates.sort((a, b) => a.startSeq - b.startSeq || a.endSeq - b.endSeq);
+
+    let cursorSeq = expectedStartSeq - 1;
+    for (const cand of parsedCandidates) {
+      if (cand.endSeq <= cursorSeq) continue;
+      if (cand.startSeq > cursorSeq + 1) break;
+
+      let rawContent;
+      try {
+        rawContent = await reader(cand.file.id, accessToken);
+      } catch {
+        break;
+      }
+      if (!rawContent) break;
+
+      const container = typeof rawContent === 'string' ? JSON.parse(rawContent) : rawContent;
+      const expectedChecksum = cand.file.appProperties?.package_checksum;
+      if (expectedChecksum && container.package_checksum && expectedChecksum !== container.package_checksum) {
+        break;
+      }
+
+      let payload;
+      try {
+        payload = await decryptDeltaPackage(container, encryptionKeyOrPin);
+      } catch {
+        break;
+      }
+
+      if (!payload || payload.device_id !== peerDeviceId) break;
+      const pkgBase = payload.base_snapshot_id || payload.baseSnapshotId || null;
+      const lineageOk = !pkgBase || pkgBase === baseSnapshotId || (isCreator && pkgBase === immediateParentSnapshotId);
+      if (!lineageOk) break;
+
+      const stageRes = await stagePeerPackageAtomically({
+        packagePayload: payload,
+        packageChecksum: container.package_checksum,
+        driveFileId: cand.file.id
+      });
+
+      if (stageRes.staged) {
+        stagedPackagesCount++;
+        stagedEventsCount += (stageRes.eventCount ?? payload.events.length);
+        stagedPackageIds.add(payload.package_id);
+        if (typeof opts.onPackageStaged === 'function') {
+          try {
+            opts.onPackageStaged(payload.package_id);
+          } catch {}
+        }
+        cursorSeq = payload.end_sequence;
+      } else {
+        cursorSeq = Math.max(cursorSeq, payload.end_sequence);
+      }
+    }
+
+    return cursorSeq;
+  };
 
   for (const peerManifest of peerManifests) {
     const peerDeviceId = peerManifest.device_id;
@@ -764,9 +859,27 @@ export async function pullPeerDeltas(opts) {
       const endSeq = pkg.end_sequence || pkg.endSequence;
       const pkgChecksum = pkg.package_checksum || pkg.checksum;
 
-      // 3. Verify sequence continuity (fail closed ONLY on true sequence gap)
+      // 3. Verify sequence continuity (attempt orphan Drive package recovery before failing closed)
       if (startSeq > lastStagedSeq + 1) {
-        throw new Error(`SEQUENCE_GAP_DETECTED: Peer ${peerDeviceId} package starts at ${startSeq}, but expected ${lastStagedSeq + 1}. Halting staging.`);
+        const recoveredSeq = await recoverOrphanDrivePackagesForPeer({
+          peerDeviceId,
+          expectedStartSeq: lastStagedSeq + 1,
+          gapCeilingSeq: startSeq,
+          isCreator
+        });
+        if (recoveredSeq > lastStagedSeq) {
+          lastStagedSeq = recoveredSeq;
+        }
+      }
+
+      if (startSeq > lastStagedSeq + 1) {
+        blockedSequenceGaps.push({
+          peerDeviceId,
+          expectedSequence: lastStagedSeq + 1,
+          receivedStartSequence: startSeq,
+          message: `SEQUENCE_GAP_DETECTED: Peer ${peerDeviceId} package starts at ${startSeq}, but expected ${lastStagedSeq + 1}. Halting staging.`
+        });
+        break;
       }
 
       // 4. Download package from Drive
@@ -842,12 +955,17 @@ export async function pullPeerDeltas(opts) {
   const effectiveNewerBaseline = detectedNewerBaseline ||
     (peerManifests.recoverablePeers && peerManifests.recoverablePeers.length > 0 ? peerManifests.recoverablePeers[0]?.base_snapshot_id : null);
 
+  if (blockedSequenceGaps.length > 0 && !effectiveNewerBaseline && !opts.deferSequenceGapThrow) {
+    throw new Error(blockedSequenceGaps[0].message);
+  }
+
   return {
     stagedPackagesCount,
     stagedEventsCount,
     stagedPackageIds: Array.from(stagedPackageIds),
     newerBaselineDetected: effectiveNewerBaseline,
-    blockedPeers: trulyBlocked
+    blockedPeers: trulyBlocked,
+    blockedSequenceGaps
   };
 }
 

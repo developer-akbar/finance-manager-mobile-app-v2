@@ -259,7 +259,7 @@ export async function readOwnDeviceManifest(arg1, arg2, arg3, arg4, arg5) {
     return parsed;
   } catch (err) {
     if (err.message.includes('Manifest device_id mismatch')) throw err;
-    return createEmptyDeviceManifest({ deviceId, baseSnapshotId, baseCloudVersion, manifestRevision: 0 });
+    throw new Error(`Failed to parse existing device manifest for ${deviceId}: ${err.message}`);
   }
 }
 
@@ -319,11 +319,24 @@ export async function writeOwnDeviceManifest(arg1, arg2, arg3) {
     }
   }
 
+  const mergeExistingPackagesIfSameBaseline = (existingManifest) => {
+    if (!existingManifest || existingManifest.base_snapshot_id !== manifest.base_snapshot_id) return;
+    if (!Array.isArray(existingManifest.packages) || existingManifest.packages.length === 0) return;
+    const byId = new Map();
+    for (const p of existingManifest.packages) {
+      if (p?.package_id) byId.set(p.package_id, p);
+    }
+    for (const p of (manifest.packages || [])) {
+      if (p?.package_id) byId.set(p.package_id, p);
+    }
+    manifest.packages = Array.from(byId.values()).sort(
+      (a, b) => (Number(a.start_sequence ?? a.startSequence) || 0) - (Number(b.start_sequence ?? b.startSequence) || 0)
+    );
+  };
+
   manifest.manifest_revision = (Number(manifest.manifest_revision || manifest.revision) || 0) + 1;
   manifest.revision = manifest.manifest_revision;
   manifest.updated_at = new Date().toISOString();
-
-  const content = JSON.stringify(manifest, null, 2);
 
   if (driveClient?.uploadFile) {
     const existing = await driveClient.findFiles({ name: filename });
@@ -335,10 +348,12 @@ export async function writeOwnDeviceManifest(arg1, arg2, arg3) {
           if (parsed && parsed.device_id && parsed.device_id !== manifest.device_id) {
             throw new Error(`MANIFEST_COLLISION: Refusing to overwrite manifest owned by '${parsed.device_id}' with caller '${manifest.device_id}'`);
           }
+          mergeExistingPackagesIfSameBaseline(parsed);
         } catch (e) {
           if (e.message?.startsWith('MANIFEST_COLLISION')) throw e;
         }
       }
+      const content = JSON.stringify(manifest, null, 2);
       driveClient.files.set(existing[0].id, {
         ...driveClient.files.get(existing[0].id),
         content,
@@ -346,6 +361,7 @@ export async function writeOwnDeviceManifest(arg1, arg2, arg3) {
       });
       return { manifest, driveResult: existing[0] };
     }
+    const content = JSON.stringify(manifest, null, 2);
     const uploaded = await driveClient.uploadFile({
       name: filename,
       content,
@@ -364,11 +380,13 @@ export async function writeOwnDeviceManifest(arg1, arg2, arg3) {
       if (parsed && parsed.device_id && parsed.device_id !== manifest.device_id) {
         throw new Error(`MANIFEST_COLLISION: Refusing to overwrite manifest owned by '${parsed.device_id}' with caller '${manifest.device_id}'`);
       }
+      mergeExistingPackagesIfSameBaseline(parsed);
     } catch (e) {
       if (e.message?.startsWith('MANIFEST_COLLISION')) throw e;
     }
   }
 
+  const content = JSON.stringify(manifest, null, 2);
   const uploader = driveClient?.uploadAppDataFile || uploadAppDataFile;
   const result = await uploader(filename, content, 'application/json', accessToken);
   return { manifest, driveResult: result };
@@ -500,6 +518,13 @@ export async function ensureOwnDeviceManifestSynced(options = {}) {
     );
 
     if (force || needsSnapshotUpdate || needsVersionUpdate || needsSeqUpdate || needsNameUpdate || needsCountUpdate) {
+      if (needsSnapshotUpdate) {
+        // Drop stale package entries belonging to prior baselines so peers on the new baseline
+        // never attempt to replay pre-baseline packages against post-baseline watermarks.
+        manifest.packages = (manifest.packages || []).filter(
+          p => p?.base_snapshot_id === currentBaseSnapshotId
+        );
+      }
       manifest.base_snapshot_id = currentBaseSnapshotId;
       manifest.base_cloud_version = currentBaseCloudVersion || manifest.base_cloud_version || 14;
       manifest.last_sequence = Math.max(manifest.last_sequence || 0, localMaxSeq);

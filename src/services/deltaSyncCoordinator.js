@@ -1172,14 +1172,15 @@ export async function publishAuthoritativeDeviceSnapshot(options = {}) {
       if (discovery.status === 'EXISTING_REPOSITORY_FOUND') {
         if (!parentSnapshotId) parentSnapshotId = discovery.snapshotId;
         if (!options.cloudVersion) cloudVersion = Math.max(13, (discovery.cloudVersion || 12) + 1);
-        if (discovery.peerManifests && discovery.peerManifests.length > 0) {
-          for (const pm of discovery.peerManifests) {
-            const pId = pm.device_id;
-            const lastSeq = Number(pm.last_sequence || pm.sequence || 0);
-            if (pId && pId !== deviceId && lastSeq > 0 && !peerWatermarks[pId]) {
-              peerWatermarks[pId] = lastSeq;
-            }
-          }
+      }
+      const { listAllCloudDeviceManifests } = await import('./deviceManifest.js');
+      const allCloudManifests = await listAllCloudDeviceManifests({ accessToken, driveClient }).catch(() => discovery?.peerManifests || []);
+      const manifestPool = allCloudManifests.length > 0 ? allCloudManifests : (discovery?.peerManifests || []);
+      for (const pm of manifestPool) {
+        const pId = pm.device_id;
+        const lastSeq = Number(pm.last_sequence || pm.sequence || 0);
+        if (pId && pId !== deviceId && lastSeq > 0 && !peerWatermarks[pId]) {
+          peerWatermarks[pId] = lastSeq;
         }
       }
     } catch (discErr) {
@@ -2211,12 +2212,13 @@ export async function executeFullSyncPass(options = {}) {
         accessToken,
         driveClient,
         sessionKey,
-        signal
+        signal,
+        deferSequenceGapThrow: true
       });
 
       assertActive();
-      // 3.5 Auto-reconcile newer cloud snapshot if detected from peer manifests
-      if (pullResult?.newerBaselineDetected) {
+      // 3.5 Auto-reconcile newer cloud snapshot if detected from peer manifests or when recovering from a sequence gap
+      if (pullResult?.newerBaselineDetected || (pullResult?.blockedSequenceGaps && pullResult.blockedSequenceGaps.length > 0)) {
         currentStage = 'reconcile_snapshot';
         const targetSnapId = typeof pullResult.newerBaselineDetected === 'string'
           ? pullResult.newerBaselineDetected
@@ -2225,12 +2227,14 @@ export async function executeFullSyncPass(options = {}) {
           ? pullResult.newerBaselineDetected?.cloudVersion
           : null;
 
-        broadcastSyncStatus(SYNC_STATUS.SYNCING, {
-          stage: 'AUTO_RECONCILING_BASELINE',
-          message: 'Aligning with newer cloud snapshot baseline…',
-          newerBaseline: pullResult.newerBaselineDetected,
-          trigger
-        });
+        if (pullResult?.newerBaselineDetected) {
+          broadcastSyncStatus(SYNC_STATUS.SYNCING, {
+            stage: 'AUTO_RECONCILING_BASELINE',
+            message: 'Aligning with newer cloud snapshot baseline…',
+            newerBaseline: pullResult.newerBaselineDetected,
+            trigger
+          });
+        }
         const autoRecon = await checkAndAutoReconcileCloudSnapshot({
           deviceId,
           accessToken,
@@ -2254,6 +2258,9 @@ export async function executeFullSyncPass(options = {}) {
             sessionKey,
             signal
           });
+        } else if (pullResult?.blockedSequenceGaps && pullResult.blockedSequenceGaps.length > 0) {
+          currentStage = 'download';
+          throw new Error(pullResult.blockedSequenceGaps[0].message);
         }
       }
 
