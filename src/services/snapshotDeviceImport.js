@@ -3575,6 +3575,16 @@ async function _doExecuteExistingDeviceReconciliation(options = {}) {
       await setSetting('device_lifecycle_state', DEVICE_LIFECYCLE.ACTIVE, { suppressDeltaQueue: true });
     }
 
+    // Recompute deterministic FIFO lot allocations from converged investment transactions
+    try {
+      const { getTransactions } = await import('../database/transactions.js');
+      const { recomputeAndPersistAllocations } = await import('./fifoAccounting.js');
+      const allTxns = await getTransactions();
+      await recomputeAndPersistAllocations(db, allTxns);
+    } catch (fifoErr) {
+      console.warn('[reconcileExistingDeviceWithSnapshot] Non-fatal FIFO allocation recompute warning:', fifoErr?.message || fifoErr);
+    }
+
     onProgress({ stage: 'COMPLETE', message: `Guarded snapshot v${cloudPayload.cloud_version} reconciliation complete!` });
 
     try {

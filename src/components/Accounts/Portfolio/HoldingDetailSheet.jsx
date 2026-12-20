@@ -126,7 +126,8 @@ export default function HoldingDetailSheet({
   oneDayDisplayMode = 'unit',
   onToggleOneDayDisplayMode = null,
   onClose,
-  onSelectTxn
+  onSelectTxn,
+  onInvestmentAction
 }) {
   if (!position) return null;
 
@@ -200,13 +201,23 @@ export default function HoldingDetailSheet({
     });
   }, [displayTxns]);
 
-  // Enriched FIFO lots with individual acquisition return % (Current Return)
+  // Enriched FIFO lots in oldest-first chronological order, distinguishing consumed vs active lots
   const enrichedLots = useMemo(() => {
     const curNav = activeValuation && isValued && typeof activeValuation.nav === 'number'
       ? activeValuation.nav
       : (displayPos.currentNav || null);
 
-    return displayLots.map((lot, idx) => {
+    const parseLotDateMs = (str) => {
+      if (!str) return 0;
+      const pts = String(str).split(/[-/]/);
+      if (pts.length === 3) {
+        if (pts[0].length === 4) return new Date(parseInt(pts[0], 10), parseInt(pts[1], 10) - 1, parseInt(pts[2], 10)).getTime() || 0;
+        return new Date(parseInt(pts[2], 10), parseInt(pts[1], 10) - 1, parseInt(pts[0], 10)).getTime() || 0;
+      }
+      return new Date(str).getTime() || 0;
+    };
+
+    const mapped = displayLots.map((lot, idx) => {
       const origUnits = lot.units !== undefined ? lot.units : (lot.qty || lot.quantity || 0);
       const remUnits = lot.remainingUnits !== undefined ? lot.remainingUnits : 0;
       const uCost = lot.unitCost !== undefined ? lot.unitCost : (origUnits > 0 ? lot.costBasis / origUnits : 0);
@@ -217,10 +228,13 @@ export default function HoldingDetailSheet({
       const pnl = (remVal !== null) ? (remVal - remCost) : null;
       const pnlPct = (pnl !== null && remCost > 0) ? (pnl / remCost) * 100 : null;
       const remPct = origUnits > 0 ? Math.min(100, Math.round((remUnits / origUnits) * 100)) : 0;
+      const isConsumed = remUnits <= 1e-6;
+      const isPartial = !isConsumed && remUnits < origUnits - 1e-6;
 
       return {
         id: lot.transactionId || idx,
         date: lot.date || lot.Date,
+        _dateMs: parseLotDateMs(lot.date || lot.Date),
         origUnits,
         remUnits,
         uCost,
@@ -230,9 +244,13 @@ export default function HoldingDetailSheet({
         remVal,
         pnl: pnl !== null ? Math.round(pnl * 100) / 100 : null,
         pnlPct: pnlPct !== null ? Math.round(pnlPct * 10) / 10 : null,
-        remPct
+        remPct,
+        isConsumed,
+        isPartial
       };
     });
+
+    return mapped.sort((a, b) => a._dateMs - b._dateMs);
   }, [displayLots, isValued, activeValuation, displayPos.currentNav]);
 
   // First Acquired Date and Duration Resolution (Never shows dash when txns or lots exist)
@@ -359,8 +377,20 @@ export default function HoldingDetailSheet({
           </thead>
           <tbody>
             {enrichedLots.map((lot, idx) => (
-              <tr key={lot.id || idx}>
-                <td className="num-tabular mono font-semibold">{lot.date}</td>
+              <tr key={lot.id || idx} style={lot.isConsumed ? { opacity: 0.62 } : undefined}>
+                <td className="num-tabular mono font-semibold">
+                  <div>{lot.date}</div>
+                  <span style={{
+                    fontSize: '0.6rem',
+                    fontWeight: 700,
+                    padding: '1px 5px',
+                    borderRadius: 4,
+                    background: lot.isConsumed ? 'rgba(148,163,184,0.16)' : (lot.isPartial ? 'rgba(255,183,77,0.18)' : 'rgba(0,229,160,0.16)'),
+                    color: lot.isConsumed ? 'var(--text-muted)' : (lot.isPartial ? '#ffb74d' : 'var(--income)')
+                  }}>
+                    {lot.isConsumed ? 'Consumed' : (lot.isPartial ? 'Partial' : 'Active')}
+                  </span>
+                </td>
                 <td style={{ textAlign: 'right' }} className="num-tabular mono text-muted">
                   {metrics.isMf ? lot.origUnits.toFixed(3) : Math.round(lot.origUnits)}
                 </td>
@@ -524,6 +554,55 @@ export default function HoldingDetailSheet({
             {position.note || position.security}
           </h2>
         </div>
+        {onInvestmentAction && (
+          <div className="detail-action-cards">
+            <button
+              type="button"
+              className="detail-action-card detail-action-buy"
+              data-testid="holding-buy-more-btn"
+              aria-label={metrics.isMf ? 'Invest more units' : 'Buy more units'}
+              title={metrics.isMf ? 'Invest more units' : 'Buy more units'}
+              onClick={() => onInvestmentAction('BUY', displayPos, activeValuation)}
+            >
+              <span className="detail-action-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
+                  <polyline points="17 6 23 6 23 12" />
+                </svg>
+              </span>
+              <span className="detail-action-text">
+                <span className="detail-action-title">
+                  <span className="detail-action-label-full">{metrics.isMf ? 'INVEST MORE' : 'BUY MORE'}</span>
+                  <span className="detail-action-label-short">{metrics.isMf ? 'INVEST' : 'BUY'}</span>
+                </span>
+                <span className="detail-action-sub">Add units to your existing position</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="detail-action-card detail-action-sell"
+              data-testid="holding-sell-exit-btn"
+              aria-label={metrics.isMf ? 'Redeem units' : 'Exit or sell units'}
+              title={metrics.isMf ? 'Redeem units' : 'Exit or sell units'}
+              disabled={isRedeemed || (displayPos.currentUnits || 0) <= 1e-6}
+              onClick={() => onInvestmentAction('SELL', displayPos, activeValuation)}
+            >
+              <span className="detail-action-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="23 18 13.5 8.5 8.5 13.5 1 6" />
+                  <polyline points="17 18 23 18 23 12" />
+                </svg>
+              </span>
+              <span className="detail-action-text">
+                <span className="detail-action-title">
+                  <span className="detail-action-label-full">{metrics.isMf ? 'REDEEM' : 'EXIT / SELL'}</span>
+                  <span className="detail-action-label-short">{metrics.isMf ? 'REDEEM' : 'SELL'}</span>
+                </span>
+                <span className="detail-action-sub">Reduce or close your position</span>
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="portfolio-scrollable-content detail-scrollable-content">

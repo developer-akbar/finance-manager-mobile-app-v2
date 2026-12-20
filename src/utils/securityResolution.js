@@ -242,12 +242,12 @@ export const KNOWN_SECURITIES = [
     aliases: ['Adani Ent', 'ADANIENT']
   },
   {
-    displayName: 'Hindustan Unilever',
-    symbol: 'HINDUNILVR',
+    displayName: 'Hindustan Zinc',
+    symbol: 'HINZINC',
     exchange: 'NSE',
     isin: 'INE030A01027',
     assetType: 'EQUITY',
-    aliases: ['HUL', 'Hindustan Unilever Ltd', 'HINDUNILVR']
+    aliases: ['HINDZINC']
   },
   {
     displayName: 'Kotak Mahindra Bank',
@@ -632,59 +632,93 @@ export function searchSecurities(query, existingSecurities = []) {
   if (!query || !query.trim()) return [];
 
   const q = query.trim().toLowerCase();
-  const qNorm = normalizeText(query);
   const results = [];
-  const seenSymbols = new Set();
+  const seenKeys = new Set();
 
-  // 1. Search known registry
+  // Track symbol -> Set of ISINs to detect conflicting/missing ISINs without merging
+  const symbolIsinMap = new Map();
+  for (const es of existingSecurities) {
+    const sym = String(es.symbol || '').trim().toUpperCase();
+    const isin = String(es.isin || '').trim().toUpperCase();
+    if (!sym) continue;
+    if (!symbolIsinMap.has(sym)) symbolIsinMap.set(sym, new Set());
+    if (isin) symbolIsinMap.get(sym).add(isin);
+  }
+
+  // 1. Search known registry (prefer ISIN identity key, then EXCHANGE:SYMBOL)
   for (const s of KNOWN_SECURITIES) {
     const matchName = s.displayName.toLowerCase().includes(q);
     const matchSym = s.symbol.toLowerCase().includes(q);
+    const matchIsin = s.isin && s.isin.toLowerCase().includes(q);
+    const matchBse = s.bseCode && String(s.bseCode).toLowerCase().includes(q);
+    const matchScheme = s.schemeCode && String(s.schemeCode).toLowerCase().includes(q);
     const matchAlias = (s.aliases || []).some(a => a.toLowerCase().includes(q));
 
-    if (matchName || matchSym || matchAlias) {
-      seenSymbols.add(s.symbol.toUpperCase());
-      results.push({
-        displayName: s.displayName,
-        symbol: s.symbol,
-        exchange: s.exchange,
-        isin: s.isin,
-        assetType: s.assetType,
-        isResolved: true,
-        source: 'REGISTRY'
-      });
+    if (matchName || matchSym || matchIsin || matchBse || matchScheme || matchAlias) {
+      const idKey = s.isin ? `ISIN:${s.isin.toUpperCase()}` : `${(s.exchange || 'NSE').toUpperCase()}:${s.symbol.toUpperCase()}`;
+      if (!seenKeys.has(idKey)) {
+        seenKeys.add(idKey);
+        results.push({
+          canonicalId: idKey,
+          displayName: s.displayName,
+          symbol: s.symbol,
+          exchange: s.exchange,
+          bseCode: s.bseCode || '',
+          schemeCode: s.schemeCode || '',
+          isin: s.isin || '',
+          assetType: s.assetType,
+          isResolved: true,
+          source: 'REGISTRY'
+        });
+      }
     }
   }
 
-  // 2. Search existing user securities / transactions
+  // 2. Search existing user securities / transactions (never merge distinct ISINs)
   for (const es of existingSecurities) {
     const sym = String(es.symbol || '').trim();
     const note = String(es.note || es.displayName || '').trim();
-    const isin = String(es.isin || '').trim();
+    const isin = String(es.isin || '').trim().toUpperCase();
+    const exchange = String(es.exchange || '').trim().toUpperCase();
+    const folio = String(es.folio || es.folioNumber || '').trim();
 
-    if (!sym && !note) continue;
+    if (!sym && !note && !isin) continue;
 
-    const key = (sym || isin || note).toUpperCase();
-    if (seenSymbols.has(key)) continue;
+    const res = resolveSecurity(es);
+    const effectiveIsin = isin || (res.isin || '').toUpperCase();
+    const effectiveSym = (res.symbol || sym || '').trim();
+    const effectiveExch = exchange || (res.exchange || '').toUpperCase();
+
+    const idKey = effectiveIsin
+      ? `ISIN:${effectiveIsin}`
+      : `SYM:${effectiveExch}:${effectiveSym.toUpperCase() || note.toUpperCase()}`;
+    if (seenKeys.has(idKey)) continue;
 
     if (
       sym.toLowerCase().includes(q) ||
       note.toLowerCase().includes(q) ||
-      isin.toLowerCase().includes(q)
+      effectiveIsin.toLowerCase().includes(q) ||
+      folio.toLowerCase().includes(q)
     ) {
-      seenSymbols.add(key);
-      const res = resolveSecurity(es);
+      seenKeys.add(idKey);
+      const knownIsinsForSym = symbolIsinMap.get(effectiveSym.toUpperCase());
+      const hasIsinConflict = Boolean(knownIsinsForSym && knownIsinsForSym.size > 1);
       results.push({
+        canonicalId: idKey,
         displayName: note || res.displayName || sym,
-        symbol: res.symbol || sym,
-        exchange: res.exchange || '',
-        isin: res.isin || isin,
+        symbol: effectiveSym,
+        exchange: effectiveExch,
+        bseCode: es.bseCode || '',
+        schemeCode: es.schemeCode || '',
+        isin: effectiveIsin,
+        folio,
         assetType: res.assetType || es.assetType || 'MUTUAL_FUND',
-        isResolved: res.isResolved,
+        isResolved: res.isResolved || Boolean(effectiveIsin),
+        isinConflict: hasIsinConflict || !effectiveIsin,
         source: 'USER_HISTORY'
       });
     }
   }
 
-  return results.slice(0, 10);
+  return results.slice(0, 12);
 }

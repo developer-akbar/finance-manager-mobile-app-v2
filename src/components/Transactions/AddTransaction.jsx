@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext.jsx';
 import { inputToStorage, toInputDate, toInputTime, nowTimeStr, formatINR, cleanNumericInput, isSystemTag, getUserFacingTags, normalizeSuggestionQuery } from '../../utils/format.js';
 import { handleSuggestionKeyDown } from '../../utils/keyboardNav.js';
 import { resolveInvestmentAccounts, calculateGrowwCharges, resolveKnownFolioAndMode } from '../../utils/brokerageAccounting.js';
+import { getAvailableHoldingsForAccount, previewFifoSell } from '../../services/fifoAccounting.js';
 import { resolveSecurity, searchSecurities, cleanSecurityToNote } from '../../utils/securityResolution.js';
 import { convertTransactionToInstalment } from '../../database/transactions.js';
 import './AddTransaction.css';
@@ -541,6 +542,7 @@ export default function AddTransaction({
   prefillDate = null, prefillAccount = null, prefillCategory = null,
   prefillType = null, prefillFromAccount = null, prefillToAccount = null, prefillAmount = null, prefillNote = null, prefillTags = null,
   prefillSubAccount = null,
+  prefillInvestment = null,
   backInterceptRef = null, onSaveInstalment = null
 }) {
   const { state, navigate, addTransaction, updateTransaction, deleteTransaction, createRecurringRule, modifyRecurringRule, removeRecurringRule, updateInstalmentSiblings, advancePlanDueDate, recordBookmarkUsage, load, showDescription } = useApp();
@@ -965,7 +967,7 @@ export default function AddTransaction({
         holdingMode: p.holding_mode || p.holdingMode || '',
         showAdvanced: false,
         investmentTransactionType: invTxnType,
-        settlementMode: 'ACTUAL',
+        settlementMode: p.settlement_mode || 'BREAKDOWN',
         securitySymbol: p.security_symbol || p.securitySymbol || '',
         securityDisplayName: p.security_name || p.securityDisplayName || p.name || '',
         securityISIN: p.security_isin || p.securityISIN || '',
@@ -1122,7 +1124,7 @@ export default function AddTransaction({
         holdingMode: '',
         showAdvanced: false,
         investmentTransactionType: 'BUY',
-        settlementMode: 'ACTUAL',
+        settlementMode: 'BREAKDOWN',
         securitySymbol: '',
         securityDisplayName: '',
         securityISIN: '',
@@ -1177,7 +1179,7 @@ export default function AddTransaction({
         holdingMode: '',
         showAdvanced: false,
         investmentTransactionType: 'BUY',
-        settlementMode: 'ACTUAL',
+        settlementMode: 'BREAKDOWN',
         securitySymbol: '',
         securityDisplayName: '',
         securityISIN: '',
@@ -1200,39 +1202,40 @@ export default function AddTransaction({
         source: 'Bookmark'
       };
     }
+    const invPre = prefillInvestment || {};
     return {
       type: (prefillType === 'Transfer' ? 'Transfer-Out' : prefillType) || 'Expense',
       amount: prefillAmount ? String(prefillAmount) : '',
       date: prefillDate ? (toInputDate(prefillDate) || todayVal()) : todayVal(),
       time: prefillDate && lastTimeForDate ? lastTimeForDate : nowTimeStr(),
-      investmentAccount: '',
-      account: prefillAccount || '',
+      investmentAccount: invPre.investmentAccount || '',
+      account: prefillAccount || invPre.investmentAccount || '',
       fromAccount: prefillFromAccount || '',
       toAccount: prefillToAccount || '',
       category: prefillCategory || '',
       subcategory: '',
-      note: prefillNote || '',
+      note: prefillNote || invPre.note || '',
       description: '',
       tags: getUserFacingTags(prefillTags || '').join(', '),
       receipt_image: '',
       warranty_expiry: '',
       serial_no: '',
-      subAccount: prefillSubAccount || '',
-      fromSubAccount: prefillSubAccount || '',
+      subAccount: prefillSubAccount || invPre.subAccount || '',
+      fromSubAccount: prefillSubAccount || invPre.subAccount || '',
       toSubAccount: '',
-      fundingAccount: '',
-      settlementAccount: '',
-      owner: 'Myself',
-      folio: '',
-      holdingMode: '',
+      fundingAccount: invPre.fundingAccount || '',
+      settlementAccount: invPre.settlementAccount || '',
+      owner: invPre.owner || 'Myself',
+      folio: invPre.folio || '',
+      holdingMode: invPre.holdingMode || '',
       showAdvanced: false,
-      investmentTransactionType: 'BUY',
-      settlementMode: 'ACTUAL',
-      securitySymbol: '',
-      securityDisplayName: '',
-      securityISIN: '',
+      investmentTransactionType: invPre.investmentTransactionType || 'BUY',
+      settlementMode: 'BREAKDOWN',
+      securitySymbol: invPre.securitySymbol || '',
+      securityDisplayName: invPre.securityDisplayName || '',
+      securityISIN: invPre.securityISIN || '',
       quantity: '',
-      unitPrice: '',
+      unitPrice: invPre.unitPrice || '',
       tradeValue: '',
       actualAmount: '',
       costBasis: '',
@@ -1244,6 +1247,7 @@ export default function AddTransaction({
       stampDutyCharges: '',
       gstCharges: '',
       dpCharges: '',
+      cdslCharges: '',
       otherCharges: '',
       brokerage: '',
       source: ''
@@ -1252,6 +1256,8 @@ export default function AddTransaction({
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [chargesManuallyEdited, setChargesManuallyEdited] = useState(false);
+  const [allQtySelected, setAllQtySelected] = useState(false);
   const [noteSugs, setNoteSugs] = useState([]);
   const [selectedNoteIdx, setSelectedNoteIdx] = useState(-1);
   const [splitSelectedNoteIdx, setSplitSelectedNoteIdx] = useState(-1);
@@ -2352,6 +2358,75 @@ export default function AddTransaction({
     });
   };
 
+  const isInvestmentSell = form.type === 'Investment' && (form.investmentTransactionType || 'BUY') === 'SELL';
+
+  const isMutualFundSelected = useMemo(() => {
+    const isin = String(form.securityISIN || '').trim().toUpperCase();
+    if (isin.startsWith('INF')) return true;
+    const acct = String(form.investmentAccount || form.account || '').toLowerCase();
+    if (acct.includes('mutual') || /\bmf\b/.test(acct) || acct.includes('elss')) return true;
+    return Boolean(form.folio && String(form.folio).trim());
+  }, [form.securityISIN, form.investmentAccount, form.account, form.folio]);
+
+  const availableSellHoldings = useMemo(() => {
+    if (!isInvestmentSell) return [];
+    return getAvailableHoldingsForAccount(
+      transactions,
+      form.investmentAccount || form.account || '',
+      form.subAccount || ''
+    ).map(h => ({
+      symbol: h.securitySymbol,
+      displayName: h.securityDisplayName || h.securitySymbol,
+      isin: h.securityISIN || '',
+      assetType: h.securityISIN?.startsWith('INF') ? 'MF' : 'EQUITY',
+      availableQuantity: h.availableQuantity,
+      averageAcquisitionCost: h.averageAcquisitionCost,
+      remainingCostBasis: h.remainingCostBasis
+    }));
+  }, [isInvestmentSell, transactions, form.investmentAccount, form.account, form.subAccount]);
+
+  const fifoSellPreview = useMemo(() => {
+    if (!isInvestmentSell) return null;
+    if (!form.securitySymbol && !form.securityISIN) return null;
+    return previewFifoSell({
+      transactions,
+      investmentAccount: form.investmentAccount || form.account || '',
+      subAccount: form.subAccount || '',
+      securitySymbol: form.securitySymbol || '',
+      securityDisplayName: form.securityDisplayName || '',
+      securityISIN: form.securityISIN || '',
+      ownershipTag: (form.owner === 'External' || form.owner === 'EXTERNAL') ? 'EXTERNAL' : 'PERSONAL',
+      folioNumber: form.folio || '',
+      asOfDate: form.date ? inputToStorage(form.date) : null,
+      sellQuantity: parseFloat(form.quantity) || 0,
+      sellUnitPrice: parseFloat(form.unitPrice) || 0,
+      sellTradeValue: parseFloat(form.tradeValue || form.amount) || 0,
+      sellCharges: totalCharges,
+      settlementMode: form.settlementMode || 'BREAKDOWN',
+      actualAmount: parseFloat(form.actualAmount) || 0,
+      excludeSellId: isEdit ? (editTransaction?._id || editTransaction?.id || editTransaction?.ID) : null
+    });
+  }, [
+    isInvestmentSell, transactions, form.investmentAccount, form.account, form.subAccount,
+    form.securitySymbol, form.securityDisplayName, form.securityISIN, form.owner, form.folio,
+    form.date, form.quantity, form.unitPrice, form.tradeValue, form.amount, totalCharges,
+    form.settlementMode, form.actualAmount, isEdit, editTransaction
+  ]);
+
+  const isAllQuantitySelected = Boolean(
+    isInvestmentSell &&
+    fifoSellPreview?.availableQuantityBeforeSale > 0 &&
+    (allQtySelected || (
+      form.quantity !== '' &&
+      Math.abs((parseFloat(form.quantity) || 0) - fifoSellPreview.availableQuantityBeforeSale) <= 1e-8
+    ))
+  );
+
+  const isInvestmentQtyInvalid = form.type === 'Investment' && (
+    !(parseFloat(form.quantity) > 0) ||
+    (isInvestmentSell && fifoSellPreview?.error === 'INSUFFICIENT_HOLDINGS')
+  );
+
   const handleSecurityChange = (v) => {
     setSelectedSecIdx(-1);
     setForm(prev => {
@@ -2389,7 +2464,16 @@ export default function AddTransaction({
       };
     });
     if (errors.securitySymbol) setErrors(p => ({ ...p, securitySymbol: '' }));
-    if (v.trim().length > 0) {
+    if (isInvestmentSell) {
+      const q = v.trim().toLowerCase();
+      const filtered = availableSellHoldings.filter(h =>
+        !q ||
+        h.symbol.toLowerCase().includes(q) ||
+        h.displayName.toLowerCase().includes(q) ||
+        (h.isin && h.isin.toLowerCase().includes(q))
+      );
+      setSecSugs(filtered);
+    } else if (v.trim().length > 0) {
       const sugs = searchSecurities(v, investmentSecurities);
       setSecSugs(sugs);
     } else {
@@ -2494,7 +2578,53 @@ export default function AddTransaction({
     });
   };
 
+  // Automatic debounced charge estimation when inputs change (unless manually overridden)
+  useEffect(() => {
+    if (isEdit) return;
+    if (form.type !== 'Investment') return;
+    if ((form.settlementMode || 'BREAKDOWN').toUpperCase() !== 'BREAKDOWN') return;
+    if (chargesManuallyEdited) return;
+
+    const tradeValNum = parseFloat(form.tradeValue || form.amount) || 0;
+    if (tradeValNum <= 0) return;
+
+    const timer = setTimeout(() => {
+      setForm(prev => {
+        if ((prev.settlementMode || 'BREAKDOWN').toUpperCase() !== 'BREAKDOWN') return prev;
+        const brk = getRuleBreakdown(prev, tradeValNum);
+        const invType = (prev.investmentTransactionType || 'BUY').toUpperCase();
+        const nextCostBasis = invType === 'BUY' ? roundNum(tradeValNum + brk.totalCharges, 2) : prev.costBasis;
+        return {
+          ...prev,
+          brokerageCharges: brk.brokerageCharges > 0 ? String(brk.brokerageCharges) : '',
+          exchangeCharges: brk.exchangeCharges > 0 ? String(brk.exchangeCharges) : '',
+          sttCharges: brk.sttCharges > 0 ? String(brk.sttCharges) : '',
+          sebiCharges: brk.sebiCharges > 0 ? String(brk.sebiCharges) : '',
+          stampDutyCharges: brk.stampDutyCharges > 0 ? String(brk.stampDutyCharges) : '',
+          gstCharges: brk.gstCharges > 0 ? String(brk.gstCharges) : '',
+          dpCharges: brk.dpCharges > 0 ? String(brk.dpCharges) : '',
+          cdslCharges: brk.cdslCharges > 0 ? String(brk.cdslCharges) : '',
+          otherCharges: brk.otherCharges > 0 ? String(brk.otherCharges) : '',
+          costBasis: nextCostBasis
+        };
+      });
+    }, 150);
+
+    return () => clearTimeout(timer);
+  }, [
+    isEdit, chargesManuallyEdited, form.type, form.settlementMode, form.investmentTransactionType,
+    form.quantity, form.unitPrice, form.tradeValue, form.amount,
+    form.investmentAccount, form.account, form.subAccount, form.exchange,
+    form.holdingMode, form.securitySymbol, form.securityISIN, form.owner, form.date
+  ]);
+
+  const handleRestoreAutoCharges = () => {
+    setChargesManuallyEdited(false);
+    handleRecalculateCharges();
+  };
+
   const handleChargeChange = (field, val) => {
+    setChargesManuallyEdited(true);
     const cleaned = cleanNumericInput(val);
     setForm(prev => {
       const nextForm = { ...prev, [field]: cleaned };
@@ -2554,7 +2684,8 @@ export default function AddTransaction({
   };
 
   // Controlled 2-of-3 calculation model for Units, Price, Trade Value & SELL Realized P&L
-  const handleUnitsChange = (val) => {
+  const handleUnitsChange = (val, fromAllChip = false) => {
+    setAllQtySelected(fromAllChip);
     const cleaned = cleanNumericInput(val);
     lastEditedInvInputRef.current = 'quantity';
     setForm(prev => {
@@ -2995,9 +3126,14 @@ export default function AddTransaction({
       }
 
       if (invType === 'SELL') {
-        const cb = parseFloat(form.costBasis);
-        if (isNaN(cb) || cb < 0) {
-          e.costBasis = 'Enter cost basis for SELL transaction';
+        if (fifoSellPreview && fifoSellPreview.error === 'INSUFFICIENT_HOLDINGS') {
+          e.quantity = fifoSellPreview.message;
+        }
+        const effectiveCb = fifoSellPreview?.valid
+          ? fifoSellPreview.allocatedCostBasis
+          : parseFloat(form.costBasis);
+        if (isNaN(effectiveCb) || effectiveCb < 0) {
+          e.costBasis = 'FIFO cost basis unavailable for SELL transaction';
         }
       }
     } else if (isTransfer) {
@@ -3324,7 +3460,10 @@ export default function AddTransaction({
               totCharges = hasActual ? Math.max(0, Math.round((tradeVal - actualAmt) * 100) / 100) : 0;
               const netProc = hasActual ? actualAmt : tradeVal;
               effectiveCashVal = netProc;
-              const cb = parseFloat(form.costBasis) || 0;
+              const cb = fifoSellPreview?.valid
+                ? fifoSellPreview.allocatedCostBasis
+                : (parseFloat(form.costBasis) || 0);
+              costBasis = cb;
               realizedPnl = Math.round((netProc - cb) * 100) / 100;
             }
           } else {
@@ -3336,7 +3475,10 @@ export default function AddTransaction({
             } else if (invType === 'SELL') {
               const netProc = Math.round((tradeVal - totCharges) * 100) / 100;
               effectiveCashVal = netProc;
-              const cb = parseFloat(form.costBasis) || 0;
+              const cb = fifoSellPreview?.valid
+                ? fifoSellPreview.allocatedCostBasis
+                : (parseFloat(form.costBasis) || 0);
+              costBasis = cb;
               realizedPnl = Math.round((netProc - cb) * 100) / 100;
             }
           }
@@ -3810,7 +3952,7 @@ export default function AddTransaction({
                     });
                   }}
                 >
-                  🔴 SELL
+                  🔴 {isMutualFundSelected ? 'REDEEM' : 'SELL'}
                 </button>
                 {!isEdit && (investmentPlans || []).filter(p => p.active !== false).length > 0 && (
                   <button
@@ -3959,7 +4101,12 @@ export default function AddTransaction({
                     setPickerState(null);
                     setSecFocused(true);
                     setSelectedSecIdx(-1);
-                    if (form.securitySymbol && form.securitySymbol.trim()) {
+                    if (isInvestmentSell) {
+                      const q = (form.securitySymbol || '').trim().toLowerCase();
+                      setSecSugs(availableSellHoldings.filter(h =>
+                        !q || h.symbol.toLowerCase().includes(q) || h.displayName.toLowerCase().includes(q)
+                      ));
+                    } else if (form.securitySymbol && form.securitySymbol.trim()) {
                       handleSecurityChange(form.securitySymbol);
                     } else {
                       setSecSugs(searchSecurities('', investmentSecurities));
@@ -4019,9 +4166,19 @@ export default function AddTransaction({
                           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                             {s.displayName || s.symbol}
                           </span>
-                          {s.symbol && s.symbol !== s.displayName && (
-                            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                              {s.exchange ? `${s.exchange}: ` : ''}{s.symbol}
+                          <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                            {[
+                              s.exchange && s.symbol ? `${s.exchange}: ${s.symbol}` : (s.symbol || ''),
+                              s.bseCode ? `BSE: ${s.bseCode}` : '',
+                              s.schemeCode ? `Code: ${s.schemeCode}` : '',
+                              s.isin ? `ISIN: ${s.isin}` : 'ISIN missing',
+                              s.folio ? `Folio: ${s.folio}` : '',
+                              s.availableQuantity !== undefined ? `Avail: ${s.availableQuantity} (Avg ₹${Number(s.averageAcquisitionCost || 0).toFixed(2)})` : ''
+                            ].filter(Boolean).join(' • ')}
+                          </span>
+                          {s.isinConflict && (
+                            <span style={{ fontSize: '0.64rem', color: '#ffb74d', fontWeight: 700 }}>
+                              Review ISIN: conflicting or missing ISIN
                             </span>
                           )}
                         </div>
@@ -4086,29 +4243,54 @@ export default function AddTransaction({
               </div>
 
               {/* 7. Controlled 2-of-3 inputs: Units, NAV/Price, Trade Value */}
-              <div style={{ display: 'flex', gap: 8 }}>
-                <div className="form-group" style={{ flex: 1, margin: 0 }}>
-                  <label className="form-label">Units / Quantity</label>
-                  <input
-                    ref={quantityRef}
-                    className={`form-input ${errors.quantity ? 'err' : ''}`}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    spellCheck="false"
-                    placeholder="0.000"
-                    value={form.quantity}
-                    onFocus={handleNumberFocus}
-                    onClick={handleNumberFocus}
-                    onContextMenu={handleNumberContextMenu}
-                    onChange={e => handleUnitsChange(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); unitPriceRef.current?.focus(); } }}
-                  />
+              <div className="inv-qty-price-row" style={{ display: 'flex', gap: 8 }}>
+                <div className="form-group" style={{ flex: 1, margin: 0, minWidth: 0 }}>
+                  <label className="form-label inv-qty-label">Units / Quantity</label>
+                  <div className={`inv-qty-input-wrap ${errors.quantity ? 'err' : ''}`}>
+                    <input
+                      ref={quantityRef}
+                      className={`form-input inv-qty-input ${isInvestmentSell && fifoSellPreview?.availableQuantityBeforeSale > 0 ? 'has-all-chip' : ''} ${errors.quantity ? 'err' : ''}`}
+                      data-testid="inv-quantity-input"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck="false"
+                      placeholder="0.000"
+                      value={form.quantity}
+                      onFocus={handleNumberFocus}
+                      onClick={handleNumberFocus}
+                      onContextMenu={handleNumberContextMenu}
+                      onChange={e => handleUnitsChange(e.target.value, false)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); unitPriceRef.current?.focus(); } }}
+                    />
+                    {isInvestmentSell && fifoSellPreview && fifoSellPreview.availableQuantityBeforeSale > 0 && (
+                      <button
+                        type="button"
+                        className={`inv-all-chip ${isAllQuantitySelected ? 'active' : ''}`}
+                        data-testid="sell-all-chip"
+                        aria-pressed={isAllQuantitySelected}
+                        title={`Populate full available quantity (${fifoSellPreview.availableQuantityBeforeSale})`}
+                        onClick={() => {
+                          const fullQty = fifoSellPreview.availableQuantityBeforeSale;
+                          if (fullQty > 0) {
+                            handleUnitsChange(String(fullQty), true);
+                          }
+                        }}
+                      >
+                        ALL
+                      </button>
+                    )}
+                  </div>
+                  {isInvestmentSell && fifoSellPreview?.error === 'INSUFFICIENT_HOLDINGS' && !errors.quantity && (
+                    <div className="field-error" data-testid="sell-oversell-warning" style={{ color: 'var(--expense)', fontSize: '0.7rem', marginTop: 3 }}>
+                      {fifoSellPreview.message}
+                    </div>
+                  )}
                   {errors.quantity && <div className="field-error" style={{ color: 'var(--expense)', fontSize: '0.7rem', marginTop: 3 }}>{errors.quantity}</div>}
                 </div>
-                <div className="form-group" style={{ flex: 1, margin: 0 }}>
-                  <label className="form-label">NAV / Price (₹)</label>
+                <div className="form-group" style={{ flex: 1, margin: 0, minWidth: 0 }}>
+                  <label className="form-label inv-qty-label">NAV / Price (₹)</label>
                   <input
                     ref={unitPriceRef}
                     className={`form-input ${errors.unitPrice ? 'err' : ''}`}
@@ -4148,9 +4330,7 @@ export default function AddTransaction({
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      if ((form.investmentTransactionType || 'BUY') === 'SELL') {
-                        costBasisRef.current?.focus();
-                      } else if ((form.settlementMode || 'ACTUAL') === 'ACTUAL') {
+                      if ((form.settlementMode || 'BREAKDOWN') === 'ACTUAL') {
                         actualAmountRef.current?.focus();
                       } else {
                         noteRef.current?.focus();
@@ -4161,52 +4341,116 @@ export default function AddTransaction({
                 {errors.tradeValue && <div className="field-error" style={{ color: 'var(--expense)', fontSize: '0.7rem', marginTop: 3 }}>{errors.tradeValue}</div>}
               </div>
 
-              {/* 8. SELL-specific: Cost Basis & Realized P&L */}
-              {(form.investmentTransactionType || 'BUY') === 'SELL' && (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
-                    <label className="form-label">Cost Basis (₹)</label>
-                    <input
-                      ref={costBasisRef}
-                      className={`form-input ${errors.costBasis ? 'err' : ''}`}
-                      type="text"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      spellCheck="false"
-                      placeholder="0.00"
-                      value={form.costBasis}
-                      onFocus={handleNumberFocus}
-                      onClick={handleNumberFocus}
-                      onContextMenu={handleNumberContextMenu}
-                      onChange={e => handleCostBasisChange(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if ((form.settlementMode || 'ACTUAL') === 'ACTUAL') {
-                            actualAmountRef.current?.focus();
-                          } else {
-                            noteRef.current?.focus();
-                          }
-                        }
-                      }}
-                    />
-                    {errors.costBasis && <div className="field-error" style={{ color: 'var(--expense)', fontSize: '0.7rem', marginTop: 3 }}>{errors.costBasis}</div>}
+              {/* Always-visible Estimated Charges & Financial Summary (outside Advanced Details) */}
+              {(() => {
+                const isSellMode = (form.investmentTransactionType || 'BUY') === 'SELL';
+                const sumTradeVal = Number(computedSettlement.tradeVal || 0);
+                const sumCharges = Number(computedSettlement.charges || 0);
+                const sumFifoCost = fifoSellPreview?.valid
+                  ? Number(fifoSellPreview.allocatedCostBasis || 0)
+                  : Number(computedSettlement.costBasis || 0);
+                const sumGrossPnl = Math.round((sumTradeVal - sumFifoCost) * 100) / 100;
+                const sumNetPnl = Math.round((sumGrossPnl - sumCharges) * 100) / 100;
+                const sumAcqCost = Math.round((sumTradeVal + sumCharges) * 100) / 100;
+                const hasFifo = isSellMode && (fifoSellPreview?.valid || sumFifoCost > 0);
+
+                return (
+                  <div className="inv-summary-card" data-testid="estimated-charges-summary">
+                    <div className="inv-card-header">
+                      <span className="inv-card-title">
+                        {(form.settlementMode || 'BREAKDOWN') === 'ACTUAL'
+                          ? 'Actual Settlement Summary'
+                          : (chargesManuallyEdited ? 'Manual Charge Breakdown' : 'Estimated Charges Summary')}
+                      </span>
+                      {chargesManuallyEdited && (
+                        <button
+                          type="button"
+                          className="inv-restore-btn"
+                          data-testid="restore-auto-charges-btn"
+                          onClick={handleRestoreAutoCharges}
+                        >
+                          Restore Auto Estimates
+                        </button>
+                      )}
+                    </div>
+
+                    {isSellMode ? (
+                      <div className="inv-summary-sell-rows">
+                        <div className="inv-summary-row-3">
+                          <div className="inv-metric-box">
+                            <span className="inv-metric-lbl">Trade Value</span>
+                            <strong className="inv-metric-val num-tabular">₹{sumTradeVal.toFixed(2)}</strong>
+                          </div>
+                          <div className="inv-metric-box">
+                            <span className="inv-metric-lbl">{chargesManuallyEdited ? 'Total Charges' : 'Estimated Charges'}</span>
+                            <strong className="inv-metric-val num-tabular">₹{sumCharges.toFixed(2)}</strong>
+                          </div>
+                          <div className="inv-metric-box">
+                            <span className="inv-metric-lbl">Gross P&amp;L</span>
+                            <strong className={`inv-metric-val num-tabular ${hasFifo ? (sumGrossPnl >= 0 ? 'inv-pos' : 'inv-neg') : ''}`}>
+                              {hasFifo ? `${sumGrossPnl >= 0 ? '+' : ''}₹${sumGrossPnl.toFixed(2)}` : '—'}
+                            </strong>
+                          </div>
+                        </div>
+                        <div className="inv-summary-row-2">
+                          <div className="inv-metric-box">
+                            <span className="inv-metric-lbl">FIFO Cost Basis</span>
+                            <strong className="inv-metric-val num-tabular">{hasFifo ? `₹${sumFifoCost.toFixed(2)}` : '—'}</strong>
+                          </div>
+                          <div className="inv-metric-box">
+                            <span className="inv-metric-lbl">Net Realized P&amp;L</span>
+                            <strong className={`inv-metric-val num-tabular ${hasFifo ? (sumNetPnl >= 0 ? 'inv-pos' : 'inv-neg') : ''}`}>
+                              {hasFifo ? `${sumNetPnl >= 0 ? '+' : ''}₹${sumNetPnl.toFixed(2)}` : '—'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="inv-summary-row-3">
+                        <div className="inv-metric-box">
+                          <span className="inv-metric-lbl">Trade Value</span>
+                          <strong className="inv-metric-val num-tabular">₹{sumTradeVal.toFixed(2)}</strong>
+                        </div>
+                        <div className="inv-metric-box">
+                          <span className="inv-metric-lbl">{chargesManuallyEdited ? 'Total Charges' : 'Estimated Charges'}</span>
+                          <strong className="inv-metric-val num-tabular">₹{sumCharges.toFixed(2)}</strong>
+                        </div>
+                        <div className="inv-metric-box">
+                          <span className="inv-metric-lbl">Est. Acquisition Cost</span>
+                          <strong className="inv-metric-val num-tabular">₹{sumAcqCost.toFixed(2)}</strong>
+                        </div>
+                      </div>
+                    )}
+                    {errors.costBasis && <div className="field-error" style={{ color: 'var(--expense)', fontSize: '0.7rem', marginTop: 4 }}>{errors.costBasis}</div>}
                   </div>
-                  <div className="form-group" style={{ flex: 1, margin: 0 }}>
-                    <label className="form-label">Realized P&L (₹)</label>
-                    <input
-                      className="form-input"
-                      type="text"
-                      readOnly
-                      placeholder="0.00"
-                      value={form.realizedPnl}
-                      style={{
-                        fontWeight: 700,
-                        color: parseFloat(form.realizedPnl) >= 0 ? 'var(--income)' : 'var(--expense)',
-                        background: 'var(--bg-card)'
-                      }}
-                    />
+                );
+              })()}
+
+              {/* 8. SELL-specific: Position Availability & FIFO Lot Preview (side-by-side rows, no duplicate P&L/cost fields) */}
+              {(form.investmentTransactionType || 'BUY') === 'SELL' && fifoSellPreview && (
+                <div className="inv-availability-card" data-testid="fifo-availability-card">
+                  <div className="inv-card-header">
+                    <span className="inv-card-title">Position Availability &amp; FIFO Lot Preview</span>
+                  </div>
+                  <div className="inv-avail-grid">
+                    <div className="inv-avail-row">
+                      <span className="inv-avail-lbl">Available Quantity</span>
+                      <strong data-testid="fifo-available-qty" className={`inv-avail-val num-tabular ${fifoSellPreview.availableQuantityBeforeSale > 0 ? 'inv-pos' : 'inv-neg'}`}>
+                        {fifoSellPreview.availableQuantityBeforeSale}
+                      </strong>
+                    </div>
+                    <div className="inv-avail-row">
+                      <span className="inv-avail-lbl">Average Acquisition Cost</span>
+                      <strong className="inv-avail-val num-tabular">₹{Number(fifoSellPreview.averageAcquisitionCost || 0).toFixed(2)}</strong>
+                    </div>
+                    <div className="inv-avail-row">
+                      <span className="inv-avail-lbl">Remaining Quantity After Sale</span>
+                      <strong data-testid="fifo-remaining-qty" className="inv-avail-val num-tabular">{fifoSellPreview.remainingQuantityAfterSale}</strong>
+                    </div>
+                    <div className="inv-avail-row">
+                      <span className="inv-avail-lbl">Remaining Cost After Sale</span>
+                      <strong data-testid="fifo-remaining-cost" className="inv-avail-val num-tabular">₹{Number(fifoSellPreview.remainingCostBasisAfterSale || 0).toFixed(2)}</strong>
+                    </div>
                   </div>
                 </div>
               )}
@@ -5187,11 +5431,11 @@ export default function AddTransaction({
           )}
 
           <div className="form-actions" style={{ display: 'flex', gap: '10px', marginBottom: 14 }}>
-            <button className="btn btn-primary btn-lg" style={{ flex: 2 }} onClick={() => handleSave(false)} disabled={saving}>
+            <button className="btn btn-primary btn-lg" style={{ flex: 2 }} onClick={() => handleSave(false)} disabled={saving || isInvestmentQtyInvalid}>
               {saving ? 'Saving…' : isEdit ? (recurringConfig?.type === 'instalment' ? 'Convert to Instalment' : recurringConfig?.type === 'repeat' ? 'Convert to Repeat' : 'Update') : (isCopy ? 'Copy' : 'Save')}
             </button>
             {!isEdit && onSaveAndContinue && (
-              <button className="btn btn-secondary btn-lg" style={{ flex: 1 }} onClick={() => handleSave(true)} disabled={saving}>
+              <button className="btn btn-secondary btn-lg" style={{ flex: 1 }} onClick={() => handleSave(true)} disabled={saving || isInvestmentQtyInvalid}>
                 {saving ? 'Saving…' : 'Continue'}
               </button>
             )}

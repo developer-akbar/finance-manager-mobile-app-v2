@@ -5,7 +5,7 @@
 import { Capacitor } from '@capacitor/core';
 
 const IDB_NAME    = 'finman_v2';
-const IDB_VERSION = 17; // v17 — transaction_bookmarks store
+const IDB_VERSION = 18; // v18 — investment_lot_allocations store
 
 // Each store and its primary key field
 export const STORE_DEFS = [
@@ -20,7 +20,8 @@ export const STORE_DEFS = [
   { name:'settings',                key:'key' }, // settings uses 'key' not 'id'
   { name:'recurring_rules',          key:'id'  },
   { name:'inventory',               key:'id'  },
-  { name:'investment_transactions', key:'id'  },
+  { name:'investment_transactions',    key:'id'  },
+  { name:'investment_lot_allocations', key:'id'  },
   { name:'brokerages',              key:'id'  },
   { name:'investment_plans',         key:'id'  },
   { name:'transaction_bookmarks',   key:'id'  },
@@ -1289,6 +1290,28 @@ const applySchema = async (db) => {
   await safeAddCol(db, 'investment_transactions', "other_charges REAL DEFAULT 0");
   await safeAddCol(db, 'investment_transactions', "security_display_name TEXT");
   await safeAddCol(db, 'investment_transactions', "settlement_mode TEXT DEFAULT 'ACTUAL'");
+  await db.execute(`CREATE TABLE IF NOT EXISTS investment_lot_allocations (
+    id TEXT PRIMARY KEY,
+    position_key TEXT NOT NULL,
+    buy_transaction_id TEXT NOT NULL,
+    sell_transaction_id TEXT NOT NULL,
+    investment_account TEXT DEFAULT '',
+    sub_account TEXT DEFAULT '',
+    security_symbol TEXT DEFAULT '',
+    security_isin TEXT DEFAULT '',
+    allocated_quantity REAL NOT NULL,
+    allocated_cost_basis REAL NOT NULL,
+    buy_unit_cost REAL DEFAULT 0,
+    sell_unit_price REAL DEFAULT 0,
+    sell_proceeds REAL DEFAULT 0,
+    realized_pnl REAL DEFAULT 0,
+    allocation_order INTEGER DEFAULT 0,
+    created_at TEXT,
+    updated_at TEXT
+  );`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_inv_lot_alloc_sell ON investment_lot_allocations(sell_transaction_id);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_inv_lot_alloc_buy ON investment_lot_allocations(buy_transaction_id);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_inv_lot_alloc_pos ON investment_lot_allocations(position_key);`);
   await db.execute(`CREATE TABLE IF NOT EXISTS brokerages (
     id TEXT PRIMARY KEY,
     name TEXT UNIQUE,

@@ -566,4 +566,264 @@
   gap: 10px;
   background: var(--bg-card2);
   animation: fadeIn 0.15s ease;
-}
+}
+
+/* ── Investment Summary & Position Availability Cards (P1-P5) ─────────────── */
+.inv-qty-hint {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.inv-qty-hint strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.inv-summary-card,
+.inv-availability-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inv-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inv-card-title {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.inv-restore-btn {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.inv-summary-sell-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inv-summary-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inv-summary-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.inv-metric-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inv-metric-lbl {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.inv-metric-val {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.inv-avail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+
+.inv-avail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.inv-avail-lbl {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.inv-avail-val {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.inv-pos {
+  color: #10b981;
+}
+
+.inv-neg {
+  color: #ef4444;
+}
+
+[data-theme="light"] .inv-pos {
+  color: #047857;
+}
+
+[data-theme="light"] .inv-neg {
+  color: #b91c1c;
+}
+
+[data-theme="light"] .inv-summary-card,
+[data-theme="light"] .inv-availability-card {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+@media (max-width: 560px) {
+  .inv-summary-row-3 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .inv-summary-row-3 .inv-metric-box:last-child {
+    grid-column: 1 / -1;
+  }
+  .inv-avail-grid {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+/* Quantity Input with integrated right-aligned ALL chip */
+.inv-qty-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inv-qty-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.inv-qty-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.inv-qty-input.has-all-chip {
+  padding-right: 54px;
+}
+
+.inv-all-chip {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  cursor: pointer;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-secondary);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  z-index: 2;
+}
+
+.inv-all-chip:hover {
+  background: rgba(148, 163, 184, 0.24);
+  border-color: rgba(148, 163, 184, 0.55);
+  color: var(--text-primary);
+}
+
+.inv-all-chip.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #34d399;
+}
+
+.inv-all-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+[data-theme="light"] .inv-all-chip {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+}
+
+[data-theme="light"] .inv-all-chip:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+[data-theme="light"] .inv-all-chip.active {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #047857;
+}
+
+@media (max-width: 390px) {
+  .inv-qty-price-row {
+    gap: 6px !important;
+  }
+  .inv-qty-label {
+    font-size: 0.72rem;
+  }
+  .inv-qty-input.has-all-chip {
+    padding-right: 48px;
+  }
+  .inv-all-chip {
+    right: 5px;
+    height: 22px;
+    padding: 0 6px;
+    font-size: 0.64rem;
+  }
+}
+
+@media (max-width: 340px) {
+  .inv-qty-label {
+    font-size: 0.68rem;
+  }
+  .inv-qty-input.has-all-chip {
+    padding-right: 44px;
+  }
+  .inv-all-chip {
+    right: 4px;
+    padding: 0 5px;
+    font-size: 0.61rem;
+  }
+}

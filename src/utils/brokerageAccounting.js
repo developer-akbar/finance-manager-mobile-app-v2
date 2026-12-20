@@ -291,25 +291,47 @@ export function calculateBrokerageState(txns = [], brokerConfigList = [], settin
 
         if (f.type === 'BUY' || f.type === 'BUY_RECON' || f.type === 'OPENING_LOT' || f.type === 'BONUS') {
           if (!h.firstBuyDate && txnDate) h.firstBuyDate = txnDate;
+          const lotCost = f.type === 'BONUS' ? 0 : ((f.costBasis > 0) ? f.costBasis : f.cost);
           h.qty += f.qty;
           h.buyQty += f.qty;
-          h.buyCost += f.cost;
+          h.buyCost += lotCost;
           h.buyLots.push({
-            transactionId: `${f.symbol}-lot-${h.buyLots.length + 1}`,
+            transactionId: t.id || t._id || `${f.symbol}-lot-${h.buyLots.length + 1}`,
             date: txnDate,
             units: f.qty,
-            remainingUnits: 0,
-            unitCost: f.qty > 0 ? f.cost / f.qty : 0,
-            costBasis: f.cost,
+            remainingUnits: f.qty,
+            unitCost: f.qty > 0 ? lotCost / f.qty : 0,
+            costBasis: lotCost,
+            remainingCostBasis: lotCost,
             ownershipTag: 'PERSONAL'
           });
         } else if (f.type === 'SELL') {
           if (txnDate) h.exitDate = txnDate;
           h.qty -= f.qty;
           h.sellQty += f.qty;
-          h.soldCostBasis += f.costBasis;
+
+          // FIFO lot consumption across open BUY lots
+          let toConsume = f.qty;
+          let fifoConsumedCost = 0;
+          for (const lot of h.buyLots) {
+            if (lot.remainingUnits <= 1e-6) continue;
+            if (toConsume <= 1e-6) break;
+            const isFull = toConsume >= lot.remainingUnits - 1e-6;
+            const takeUnits = isFull ? lot.remainingUnits : toConsume;
+            const lotRemCost = lot.remainingCostBasis ?? (lot.remainingUnits * lot.unitCost);
+            const takeCost = isFull ? lotRemCost : ((takeUnits / lot.remainingUnits) * lotRemCost);
+            lot.remainingUnits = Math.max(0, lot.remainingUnits - takeUnits);
+            lot.remainingCostBasis = Math.max(0, lotRemCost - takeCost);
+            fifoConsumedCost += takeCost;
+            toConsume = Math.max(0, toConsume - takeUnits);
+          }
+
+          const effectiveSoldCost = fifoConsumedCost > 0 ? Math.round(fifoConsumedCost * 100) / 100 : f.costBasis;
+          h.soldCostBasis += effectiveSoldCost;
           const netProceeds = f.cashImpact || f.cost || parseFloat(t.INR || t.inr || t.Amount || t.amount || 0);
-          const pnl = f.realizedPnL !== undefined && f.realizedPnL !== 0 ? f.realizedPnL : (netProceeds - f.costBasis);
+          const pnl = (f.realizedPnL !== undefined && f.realizedPnL !== 0)
+            ? f.realizedPnL
+            : (effectiveSoldCost > 0 ? Math.round((netProceeds - effectiveSoldCost) * 100) / 100 : 0);
           h.realizedPnL = (h.realizedPnL || 0) + pnl;
           h.totalProceeds = (h.totalProceeds || 0) + netProceeds;
         }

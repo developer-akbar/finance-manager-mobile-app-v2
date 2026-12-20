@@ -386,6 +386,16 @@ export const addTransaction = async (data) => {
     });
   }
 
+  if (storeName === 'investment_transactions' || String(rowObj.split_group_id || '').startsWith('inv_charge_')) {
+    try {
+      const { recomputeAndPersistAllocations } = await import('../services/fifoAccounting.js');
+      const allTxns = await getTransactions();
+      await recomputeAndPersistAllocations(getDB(), allTxns);
+    } catch (fifoErr) {
+      console.warn('[addTransaction] Non-fatal FIFO allocation recompute warning:', fifoErr?.message || fifoErr);
+    }
+  }
+
   return rowToTxn(rowObj);
 };
 
@@ -801,6 +811,16 @@ export const updateTransaction = async (idOrData, maybeData) => {
     await executeAtomicMutation(mainOp);
   }
 
+  if (storeName === 'investment_transactions' || String(rowObj.split_group_id || '').startsWith('inv_charge_')) {
+    try {
+      const { recomputeAndPersistAllocations } = await import('../services/fifoAccounting.js');
+      const allTxns = await getTransactions();
+      await recomputeAndPersistAllocations(getDB(), allTxns);
+    } catch (fifoErr) {
+      console.warn('[updateTransaction] Non-fatal FIFO allocation recompute warning:', fifoErr?.message || fifoErr);
+    }
+  }
+
   return rowToTxn(rowObj);
 };
 
@@ -989,9 +1009,10 @@ export const convertTransactionToInstalment = async ({
 export const deleteTransaction = async (id) => {
   const db = getDB();
   const stockOps = [];
+  let txn = null;
   try {
     const res = await db.query('SELECT * FROM transactions WHERE id = ?', [id]);
-    let txn = res.values?.[0];
+    txn = res.values?.[0] || null;
     if (!txn) {
       const resInv = await db.query('SELECT * FROM investment_transactions WHERE id = ?', [id]);
       txn = resInv.values?.[0];
@@ -1101,6 +1122,20 @@ export const deleteTransaction = async (id) => {
   }
 
   await executeAtomicBatch({ operations: ops, bundleId });
+
+  const isLinkedChargeDelete = Boolean(
+    String(txn?.split_group_id || '').startsWith('inv_charge_') ||
+    String(txn?.tags || txn?.Tags || '').includes('#inv_charge:')
+  );
+  if (ops.some(op => op.storeName === 'investment_transactions') || chargeIds.length > 0 || isLinkedChargeDelete) {
+    try {
+      const { recomputeAndPersistAllocations } = await import('../services/fifoAccounting.js');
+      const allTxns = await getTransactions();
+      await recomputeAndPersistAllocations(getDB(), allTxns);
+    } catch (fifoErr) {
+      console.warn('[deleteTransaction] Non-fatal FIFO allocation recompute warning:', fifoErr?.message || fifoErr);
+    }
+  }
 };
 
 export const deleteAllTransactions = async ()  => {

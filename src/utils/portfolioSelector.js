@@ -34,6 +34,9 @@ export function getUnifiedPortfolioData(transactions = [], settings = {}) {
       if (!h || !h.symbol) return;
 
       const positionKey = `Share Market | ${broker} | ${h.symbol} | DEMAT`;
+      const detectedIsin = (h.txns || [])
+        .map(t => String(t.SecurityISIN || t.security_isin || '').trim().toUpperCase())
+        .find(v => /^[A-Z]{2}[A-Z0-9]{10}$/.test(v)) || '';
       const currentUnits = parseFloat(h.qty) || 0;
       const remainingCostBasis = parseFloat(h.investedCost) || 0;
       const avgCost = currentUnits > 0 ? remainingCostBasis / currentUnits : 0;
@@ -71,7 +74,7 @@ export function getUnifiedPortfolioData(transactions = [], settings = {}) {
         positionKey,
         investmentAccount: 'Share Market',
         subAccount: broker,
-        isin: h.symbol,
+        isin: detectedIsin,
         security: h.symbol,
         note: h.symbol,
         folioNumber: 'DEMAT',
@@ -110,6 +113,9 @@ export function getUnifiedPortfolioData(transactions = [], settings = {}) {
       if (!h || !h.symbol) return;
 
       const positionKey = `Share Market | ${broker} | ${h.symbol} | REDEEMED`;
+      const detectedIsin = (h.txns || [])
+        .map(t => String(t.SecurityISIN || t.security_isin || '').trim().toUpperCase())
+        .find(v => /^[A-Z]{2}[A-Z0-9]{10}$/.test(v)) || '';
       const buyCost = parseFloat(h.buyCost) || parseFloat(h.soldCostBasis) || 0;
       const soldCostBasis = parseFloat(h.soldCostBasis) || 0;
       const realizedPnl = parseFloat(h.realizedPnL) || 0;
@@ -120,7 +126,7 @@ export function getUnifiedPortfolioData(transactions = [], settings = {}) {
         positionKey,
         investmentAccount: 'Share Market',
         subAccount: broker,
-        isin: h.symbol,
+        isin: detectedIsin,
         security: h.symbol,
         note: h.symbol,
         folioNumber: 'DEMAT',

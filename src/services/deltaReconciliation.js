@@ -444,6 +444,17 @@ export async function reconcileStagedEvents({ peerDeviceId = null, limit = 5000,
     results.peerWatermarks[peerId] = peerSummary.newWatermark;
   }
 
+  if (results.reconciledCount > 0) {
+    try {
+      const { getTransactions } = await import('../database/transactions.js');
+      const { recomputeAndPersistAllocations } = await import('./fifoAccounting.js');
+      const allTxns = await getTransactions();
+      await recomputeAndPersistAllocations(db, allTxns);
+    } catch (fifoErr) {
+      console.warn('[reconcileStagedEvents] Non-fatal FIFO allocation recompute warning:', fifoErr?.message || fifoErr);
+    }
+  }
+
   return results;
 }
 

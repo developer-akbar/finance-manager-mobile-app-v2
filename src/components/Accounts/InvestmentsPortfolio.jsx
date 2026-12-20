@@ -31,6 +31,34 @@ export default function InvestmentsPortfolio({ onBack, backInterceptRef }) {
   const [selectedPosition, setSelectedPosition] = useState(null);
   const [oneDayDisplayMode, setOneDayDisplayMode] = useState('unit'); // 'unit' | 'position'
   const [showPlansModal, setShowPlansModal] = useState(false);
+  const [invActionPrefill, setInvActionPrefill] = useState(null);
+
+  const handleHoldingInvestmentAction = (actionType, pos, activeValuation = null) => {
+    if (!pos) return;
+    const isMf = String(pos.investmentAccount || '').toLowerCase().includes('mutual') || String(pos.isin || '').toUpperCase().startsWith('INF');
+    const secName = pos.note || pos.security || '';
+    const sym = pos.security || secName;
+    const rawIsin = String(pos.isin || '').trim().toUpperCase();
+    const validIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(rawIsin) ? rawIsin : '';
+    const currentPrice = activeValuation && typeof activeValuation.nav === 'number' && activeValuation.nav > 0
+      ? String(activeValuation.nav)
+      : (pos.averageCostPerUnit > 0 ? String(Math.round(pos.averageCostPerUnit * 100) / 100) : '');
+
+    setInvActionPrefill({
+      formKey: `${actionType}_${pos.positionKey || sym}_${Date.now()}`,
+      investmentTransactionType: actionType,
+      investmentAccount: pos.investmentAccount || '',
+      subAccount: pos.subAccount || '',
+      securitySymbol: sym,
+      securityDisplayName: secName,
+      securityISIN: validIsin,
+      owner: (pos.ownershipTag === 'EXTERNAL') ? 'External' : 'Myself',
+      folio: pos.folioNumber && pos.folioNumber !== 'DEMAT' ? pos.folioNumber : '',
+      holdingMode: pos.holdingMode || (isMf ? 'NON_DEMAT' : 'DEMAT'),
+      unitPrice: currentPrice,
+      note: secName || sym
+    });
+  };
   const [planToLog, setPlanToLog] = useState(null);
 
   const toggleOneDayDisplayMode = (e) => {
@@ -102,14 +130,29 @@ export default function InvestmentsPortfolio({ onBack, backInterceptRef }) {
   // If position detail is selected, render full-page Investment Details view
   if (selectedPosition) {
     return (
-      <HoldingDetailSheet
-        position={selectedPosition}
-        valuationProvider={defaultValuationProvider}
-        valuationVersion={valuationVersion}
-        oneDayDisplayMode={oneDayDisplayMode}
-        onToggleOneDayDisplayMode={toggleOneDayDisplayMode}
-        onClose={() => setSelectedPosition(null)}
-      />
+      <>
+        <HoldingDetailSheet
+          position={selectedPosition}
+          valuationProvider={defaultValuationProvider}
+          valuationVersion={valuationVersion}
+          oneDayDisplayMode={oneDayDisplayMode}
+          onToggleOneDayDisplayMode={toggleOneDayDisplayMode}
+          onClose={() => setSelectedPosition(null)}
+          onInvestmentAction={handleHoldingInvestmentAction}
+        />
+        {invActionPrefill && (
+          <AddTransaction
+            key={invActionPrefill.formKey}
+            prefillType="Investment"
+            prefillAccount={invActionPrefill.investmentAccount}
+            prefillSubAccount={invActionPrefill.subAccount}
+            prefillNote={invActionPrefill.note}
+            prefillInvestment={invActionPrefill}
+            onClose={() => setInvActionPrefill(null)}
+            onSaveAndContinue={() => {}}
+          />
+        )}
+      </>
     );
   }
 
