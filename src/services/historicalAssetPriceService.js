@@ -15,7 +15,14 @@
  */
 
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { detectAssetType, getCanonicalSecurityKey, ISIN_TO_SCHEME_MAP } from '../utils/valuationProvider.js';
+import {
+  detectAssetType,
+  getCanonicalSecurityKey,
+  ISIN_TO_SCHEME_MAP,
+  fetchFinmanMfHistory,
+  fetchFinmanMfLatest,
+  searchFinmanMfSchemes
+} from '../utils/valuationProvider.js';
 import { resolveSecurity } from '../utils/securityResolution.js';
 
 // In-memory cache: canonicalKey -> { timestamp, data }
@@ -107,26 +114,20 @@ async function fetchMutualFundHistory(position, isinKey) {
     const searchTerm = cleanTerm || isinKey;
 
     try {
-      const searchRes = await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(searchTerm)}`);
-      if (searchRes.ok) {
-        const searchData = await searchRes.json();
-        if (Array.isArray(searchData) && searchData.length > 0) {
-          for (const item of searchData.slice(0, 10)) {
-            try {
-              const candRes = await fetch(`https://api.mfapi.in/mf/${item.schemeCode}`);
-              if (candRes.ok) {
-                const candDetail = await candRes.json();
-                const candIsin = candDetail.meta?.isin_growth || candDetail.meta?.isin_div_reinvestment;
-                if (isinKey && candIsin === isinKey) {
-                  schemeCode = item.schemeCode;
-                  break;
-                }
-              }
-            } catch (e) {}
-          }
-          if (!schemeCode && searchData[0]?.schemeCode) {
-            schemeCode = searchData[0].schemeCode;
-          }
+      const searchData = await searchFinmanMfSchemes(searchTerm);
+      if (Array.isArray(searchData) && searchData.length > 0) {
+        for (const item of searchData.slice(0, 10)) {
+          try {
+            const candPayload = await fetchFinmanMfLatest(item.schemeCode);
+            const candIsin = candPayload?.isinGrowth || candPayload?.isinDivReinvestment || candPayload?.isin;
+            if (isinKey && candIsin === isinKey) {
+              schemeCode = item.schemeCode;
+              break;
+            }
+          } catch (e) {}
+        }
+        if (!schemeCode && searchData[0]?.schemeCode) {
+          schemeCode = searchData[0].schemeCode;
         }
       }
     } catch (err) {
@@ -141,12 +142,7 @@ async function fetchMutualFundHistory(position, isinKey) {
     };
   }
 
-  const detailRes = await fetch(`https://api.mfapi.in/mf/${schemeCode}`);
-  if (!detailRes.ok) {
-    throw new Error(`AMFI API returned HTTP ${detailRes.status}`);
-  }
-
-  const json = await detailRes.json();
+  const json = await fetchFinmanMfHistory(schemeCode);
   if (!json || !Array.isArray(json.data) || json.data.length === 0) {
     return {
       isAvailable: false,
@@ -206,7 +202,7 @@ async function fetchMutualFundHistory(position, isinKey) {
     latestDate: latestObs.date,
     previousClose: prevObs ? prevObs.price : null,
     oneDayChangePercent: oneDayChange !== null ? Math.round(oneDayChange * 100) / 100 : null,
-    source: 'AMFI / mfapi.in',
+    source: 'FinMan NAV API (AMFI)',
     fetchedAt: new Date().toISOString()
   };
 }

@@ -17,6 +17,185 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { resolveSecurity } from './securityResolution.js';
 
+const DEFAULT_FINMAN_API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FINMAN_API_BASE_URL)
+  ? String(import.meta.env.VITE_FINMAN_API_BASE_URL).replace(/\/+$/, '')
+  : 'https://finman-umber.vercel.app';
+
+function isNativeRuntime() {
+  return typeof window !== 'undefined' && Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform();
+}
+
+function normalizeClientLatestPayload(schemeCode, json) {
+  if (!json || typeof json !== 'object') return null;
+  // Already in FinMan API contract
+  if (json.ok === true && typeof json.nav === 'number' && json.nav > 0 && json.date) {
+    return json;
+  }
+  // Raw upstream MFAPI shape (used only on native CapacitorHttp fallback)
+  const meta = json.meta;
+  const latest = Array.isArray(json.data) ? json.data[0] : null;
+  const navNum = Number(latest?.nav);
+  if (!meta?.scheme_name || !latest?.date || !Number.isFinite(navNum) || navNum <= 0) {
+    return null;
+  }
+  const prev = json.data[1];
+  const prevNav = prev ? Number(prev.nav) : NaN;
+  const isinGrowth = meta.isin_growth ? String(meta.isin_growth).trim().toUpperCase() : null;
+  const isinDiv = meta.isin_div_reinvestment ? String(meta.isin_div_reinvestment).trim().toUpperCase() : null;
+  return {
+    ok: true,
+    schemeCode: String(meta.scheme_code || schemeCode).trim(),
+    schemeName: String(meta.scheme_name).trim(),
+    fundHouse: meta.fund_house || null,
+    isin: isinGrowth || isinDiv || null,
+    isinGrowth,
+    isinDivReinvestment: isinDiv,
+    nav: navNum,
+    date: String(latest.date).trim(),
+    previousNav: Number.isFinite(prevNav) && prevNav > 0 ? prevNav : null,
+    previousDate: Number.isFinite(prevNav) && prevNav > 0 ? (prev?.date || null) : null,
+    source: 'finman-mf-nav-api',
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+    stale: false,
+    staleReason: null
+  };
+}
+
+/**
+ * Parses DD-MM-YYYY or YYYY-MM-DD asOf date into UTC timestamp ms (or NaN).
+ */
+function parseAsOfMs(asOfStr) {
+  const raw = String(asOfStr || '').trim();
+  if (!raw) return NaN;
+  const dmy = /^(\d{2})-(\d{2})-(\d{4})$/.exec(raw);
+  if (dmy) {
+    return Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+  }
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (ymd) {
+    return Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+  }
+  return Date.parse(raw);
+}
+
+/**
+ * Fetches latest Mutual Fund NAV via FinMan's centralized /api/mf/:schemeCode service.
+ * On native Android (Capacitor), calls FinMan's deployed API via CapacitorHttp;
+ * when offline, ValuationProvider falls back to locally cached NAVs.
+ */
+export async function fetchFinmanMfLatest(schemeCode) {
+  const code = String(schemeCode || '').trim();
+  if (!/^\d{5,7}$/.test(code)) {
+    throw new Error('Invalid mutual fund scheme code');
+  }
+
+  if (isNativeRuntime()) {
+    const url = `${DEFAULT_FINMAN_API_BASE}/api/mf/${encodeURIComponent(code)}`;
+    const res = await CapacitorHttp.get({
+      url,
+      connectTimeout: 10000,
+      readTimeout: 10000,
+      headers: { Accept: 'application/json' }
+    });
+    if (!res || res.status !== 200 || !res.data) {
+      throw new Error(`FinMan MF API returned HTTP ${res?.status || 'network error'}`);
+    }
+    const parsed = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    const normalized = normalizeClientLatestPayload(code, parsed);
+    if (!normalized) {
+      throw new Error(parsed?.error || 'Invalid NAV payload from FinMan MF API');
+    }
+    return normalized;
+  }
+
+  const res = await fetch(`/api/mf/${encodeURIComponent(code)}`);
+  if (!res.ok) {
+    throw new Error(`FinMan MF API returned HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  const normalized = normalizeClientLatestPayload(code, json);
+  if (!normalized) {
+    throw new Error(json?.error || 'Invalid NAV payload from FinMan MF API');
+  }
+  return normalized;
+}
+
+/**
+ * Fetches Mutual Fund historical NAV series via FinMan's centralized /api/mf/:schemeCode?mode=history.
+ */
+export async function fetchFinmanMfHistory(schemeCode) {
+  const code = String(schemeCode || '').trim();
+  if (!/^\d{5,7}$/.test(code)) {
+    throw new Error('Invalid mutual fund scheme code');
+  }
+
+  if (isNativeRuntime()) {
+    const url = `${DEFAULT_FINMAN_API_BASE}/api/mf/${encodeURIComponent(code)}?mode=history`;
+    const res = await CapacitorHttp.get({
+      url,
+      connectTimeout: 10000,
+      readTimeout: 10000,
+      headers: { Accept: 'application/json' }
+    });
+    if (!res || res.status !== 200 || !res.data) {
+      throw new Error(`FinMan MF history API returned HTTP ${res?.status || 'network error'}`);
+    }
+    const parsed = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    if (!parsed || !Array.isArray(parsed.data) || parsed.data.length === 0) {
+      throw new Error(parsed?.error || 'No historical NAV series returned');
+    }
+    return parsed;
+  }
+
+  const res = await fetch(`/api/mf/${encodeURIComponent(code)}?mode=history`);
+  if (!res.ok) {
+    throw new Error(`FinMan MF history API returned HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  if (!json || !Array.isArray(json.data) || json.data.length === 0) {
+    throw new Error(json?.error || 'No historical NAV series returned');
+  }
+  return json;
+}
+
+/**
+ * Searches Mutual Fund schemes via FinMan's centralized /api/mf/search?q=... endpoint.
+ */
+export async function searchFinmanMfSchemes(searchTerm) {
+  const q = String(searchTerm || '').trim();
+  if (q.length < 2) return [];
+
+  if (isNativeRuntime()) {
+    try {
+      const url = `${DEFAULT_FINMAN_API_BASE}/api/mf/search?q=${encodeURIComponent(q)}`;
+      const res = await CapacitorHttp.get({
+        url,
+        connectTimeout: 10000,
+        readTimeout: 10000,
+        headers: { Accept: 'application/json' }
+      });
+      if (res && res.status === 200 && res.data) {
+        const parsed = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+        const list = Array.isArray(parsed) ? parsed : parsed?.results;
+        if (Array.isArray(list)) return list;
+      }
+    } catch {
+      // Offline fallback: return empty list without direct upstream calls
+    }
+    return [];
+  }
+
+  try {
+    const res = await fetch(`/api/mf/search?q=${encodeURIComponent(q)}`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json?.results) ? json.results : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Classifies asset type from position metadata
  */
@@ -165,7 +344,7 @@ export class MutualFundValuationProvider {
         assetType: 'MUTUAL_FUND',
         price: null,
         currency: 'INR',
-        source: 'api.mfapi.in',
+        source: 'finman-mf-nav-api',
         asOf: null,
         fetchedAt: new Date().toISOString(),
         freshness: 'UNAVAILABLE',
@@ -178,36 +357,30 @@ export class MutualFundValuationProvider {
 
     try {
       let schemeCode = ISIN_TO_SCHEME_MAP[isinKey];
-      let searchedMeta = null;
+      let searchedPayload = null;
 
-      // If ISIN is not in static map, search by scheme name and match exact ISIN or top search match
+      // If ISIN is not in static map, search via FinMan server-side /api/mf/search and match exact ISIN
       if (!schemeCode) {
         const rawTerm = position?.securityName || position?.note || position?.security || isinKey || '';
         const cleanTerm = rawTerm
           .replace(/^(father['’]?s?|fareeda['’]?s?|ak['’]?s?|external|mixed)\s+/i, '')
           .trim();
         const searchTerm = cleanTerm || isinKey;
-        const searchRes = await fetch(`https://api.mfapi.in/mf/search?q=${encodeURIComponent(searchTerm)}`);
-        if (searchRes.ok) {
-          const searchData = await searchRes.json();
-          if (Array.isArray(searchData) && searchData.length > 0) {
-            for (const item of searchData.slice(0, 15)) {
-              try {
-                const candRes = await fetch(`https://api.mfapi.in/mf/${item.schemeCode}`);
-                if (candRes.ok) {
-                  const candDetail = await candRes.json();
-                  const candIsin = candDetail.meta?.isin_growth || candDetail.meta?.isin_div_reinvestment;
-                  if (candIsin === isinKey) {
-                    schemeCode = item.schemeCode;
-                    searchedMeta = candDetail;
-                    break;
-                  }
-                }
-              } catch (e) {}
-            }
-            if (!schemeCode && searchData[0]?.schemeCode) {
-              schemeCode = searchData[0].schemeCode;
-            }
+        const searchData = await searchFinmanMfSchemes(searchTerm);
+        if (Array.isArray(searchData) && searchData.length > 0) {
+          for (const item of searchData.slice(0, 15)) {
+            try {
+              const candPayload = await fetchFinmanMfLatest(item.schemeCode);
+              const candIsin = candPayload?.isinGrowth || candPayload?.isinDivReinvestment || candPayload?.isin;
+              if (candIsin === isinKey) {
+                schemeCode = item.schemeCode;
+                searchedPayload = candPayload;
+                break;
+              }
+            } catch (e) {}
+          }
+          if (!schemeCode && searchData[0]?.schemeCode) {
+            schemeCode = searchData[0].schemeCode;
           }
         }
       }
@@ -219,7 +392,7 @@ export class MutualFundValuationProvider {
           assetType: 'MUTUAL_FUND',
           price: null,
           currency: 'INR',
-          source: 'api.mfapi.in',
+          source: 'finman-mf-nav-api',
           asOf: null,
           fetchedAt: new Date().toISOString(),
           freshness: 'UNAVAILABLE',
@@ -230,35 +403,11 @@ export class MutualFundValuationProvider {
         };
       }
 
-      const detailData = searchedMeta || await (async () => {
-        const detailRes = await fetch(`https://api.mfapi.in/mf/${schemeCode}`);
-        if (!detailRes.ok) {
-          throw new Error(`MF detail API returned HTTP ${detailRes.status}`);
-        }
-        return await detailRes.json();
-      })();
-
-      if (!detailData || !detailData.data || detailData.data.length === 0) {
-        return {
-          symbol: position?.note || isinKey,
-          isin: isinKey,
-          assetType: 'MUTUAL_FUND',
-          price: null,
-          currency: 'INR',
-          source: 'api.mfapi.in',
-          asOf: null,
-          fetchedAt: new Date().toISOString(),
-          freshness: 'UNAVAILABLE',
-          displayLabel: 'Unavailable',
-          isStale: true,
-          isAvailable: false,
-          error: 'No NAV history returned'
-        };
-      }
+      const payload = searchedPayload || await fetchFinmanMfLatest(schemeCode);
 
       // Hard Identity Validation Requirement:
       // Verify returned meta ISIN matches expected ISIN (if ISIN is present)
-      const returnedIsin = detailData.meta?.isin_growth || detailData.meta?.isin_div_reinvestment;
+      const returnedIsin = payload.isinGrowth || payload.isinDivReinvestment || payload.isin;
       if (isinKey && isinKey.startsWith('INF') && returnedIsin && returnedIsin !== isinKey) {
         return {
           symbol: position?.note || isinKey,
@@ -266,7 +415,7 @@ export class MutualFundValuationProvider {
           assetType: 'MUTUAL_FUND',
           price: null,
           currency: 'INR',
-          source: 'api.mfapi.in',
+          source: 'finman-mf-nav-api',
           asOf: null,
           fetchedAt: new Date().toISOString(),
           freshness: 'UNAVAILABLE',
@@ -277,16 +426,14 @@ export class MutualFundValuationProvider {
         };
       }
 
-      const latestEntry = detailData.data[0];
-      const nav = parseFloat(latestEntry.nav);
-      const asOf = latestEntry.date; // e.g. "04-09-2026"
+      const nav = Number(payload.nav);
+      const asOf = payload.date;
+      const previousClose = (typeof payload.previousNav === 'number' && !isNaN(payload.previousNav) && payload.previousNav > 0)
+        ? payload.previousNav
+        : null;
+      const previousAsOf = payload.previousDate || null;
 
-      const prevEntry = detailData.data?.[1];
-      const prevNavParsed = prevEntry ? parseFloat(prevEntry.nav) : null;
-      const previousClose = (prevNavParsed !== null && !isNaN(prevNavParsed) && prevNavParsed > 0) ? prevNavParsed : null;
-      const previousAsOf = prevEntry?.date || null;
-
-      if (isNaN(nav) || nav <= 0) {
+      if (!Number.isFinite(nav) || nav <= 0) {
         return {
           symbol: position?.note || isinKey,
           isin: isinKey,
@@ -295,7 +442,7 @@ export class MutualFundValuationProvider {
           previousClose: null,
           previousAsOf: null,
           currency: 'INR',
-          source: 'api.mfapi.in',
+          source: 'finman-mf-nav-api',
           asOf: null,
           fetchedAt: new Date().toISOString(),
           freshness: 'UNAVAILABLE',
@@ -306,18 +453,21 @@ export class MutualFundValuationProvider {
         };
       }
 
-      const fetchedAt = new Date().toISOString();
-      const { freshness, displayLabel, isStale } = calculateFreshness(asOf, fetchedAt, 'MUTUAL_FUND');
+      const fetchedAt = payload.fetchedAt || new Date().toISOString();
+      const baseFreshness = calculateFreshness(asOf, fetchedAt, 'MUTUAL_FUND');
+      const isStale = Boolean(payload.stale) || baseFreshness.isStale;
+      const freshness = isStale ? 'STALE_NAV' : baseFreshness.freshness;
+      const displayLabel = isStale ? 'Stale NAV' : baseFreshness.displayLabel;
 
       return {
-        symbol: detailData.meta?.scheme_name || position?.note || isinKey,
+        symbol: payload.schemeName || position?.note || isinKey,
         isin: isinKey,
         assetType: 'MUTUAL_FUND',
         price: nav,
         previousClose,
         previousAsOf,
         currency: 'INR',
-        source: 'api.mfapi.in',
+        source: payload.source || 'finman-mf-nav-api',
         asOf,
         fetchedAt,
         freshness,
@@ -333,7 +483,7 @@ export class MutualFundValuationProvider {
         assetType: 'MUTUAL_FUND',
         price: null,
         currency: 'INR',
-        source: 'api.mfapi.in',
+        source: 'finman-mf-nav-api',
         asOf: null,
         fetchedAt: new Date().toISOString(),
         freshness: 'UNAVAILABLE',
@@ -935,6 +1085,40 @@ export class ValuationProvider {
         result = await this.equityProvider.fetchPrice(position, key);
       }
 
+      const existingCached = this.cacheMap.get(key) ||
+        (position?.isin ? this.cacheMap.get(String(position.isin).trim().toUpperCase()) : null);
+
+      const hasValidExisting = Boolean(
+        existingCached &&
+        existingCached.isAvailable &&
+        typeof existingCached.price === 'number' &&
+        existingCached.price > 0
+      );
+
+      // Never overwrite an existing valid cached NAV/price with failed, invalid, stale, or older-dated data
+      const existingAsOfMs = hasValidExisting ? parseAsOfMs(existingCached.asOf) : NaN;
+      const incomingAsOfMs = result?.isAvailable ? parseAsOfMs(result.asOf) : NaN;
+      const incomingIsOlder = Number.isFinite(existingAsOfMs) && Number.isFinite(incomingAsOfMs) && incomingAsOfMs < existingAsOfMs;
+      const incomingIsStaleOverFresh = Boolean(result?.isStale && !existingCached?.isStale);
+
+      if (hasValidExisting && (!result?.isAvailable || !(typeof result?.price === 'number' && result.price > 0) || incomingIsOlder || incomingIsStaleOverFresh)) {
+        const preserved = {
+          ...existingCached,
+          isStale: !result?.isAvailable ? true : existingCached.isStale,
+          freshness: !result?.isAvailable
+            ? (existingCached.assetType === 'MUTUAL_FUND' ? 'STALE_NAV' : 'STALE')
+            : existingCached.freshness,
+          displayLabel: !result?.isAvailable
+            ? (existingCached.assetType === 'MUTUAL_FUND' ? 'Stale NAV' : 'Stale Price')
+            : existingCached.displayLabel,
+          error: result?.error || null
+        };
+        this.cacheMap.set(key, preserved);
+        if (position?.isin) this.cacheMap.set(String(position.isin).trim().toUpperCase(), preserved);
+        this.inFlightRequests.delete(key);
+        return preserved;
+      }
+
       this.cacheMap.set(key, result);
       if (position?.isin) this.cacheMap.set(String(position.isin).trim().toUpperCase(), result);
       if (position?.note) this.cacheMap.set(String(position.note).trim().toUpperCase(), result);
@@ -970,24 +1154,38 @@ export class ValuationProvider {
       }
     }
 
-    // 2. Filter keys that need fetching (respecting 5-minute TTL & ticker deduplication)
-    const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache TTL
+    // 2. Filter keys that need fetching (6h TTL for Mutual Funds, 5m for intraday Equities/ETFs)
+    const EQUITY_TTL_MS = 5 * 60 * 1000;
+    const MF_TTL_MS = 6 * 60 * 60 * 1000;
     const now = Date.now();
 
-    const fetchPromises = [];
+    const tasks = [];
     for (const [key, pos] of uniqueKeysMap.entries()) {
       const cached = this.cacheMap.get(key);
       const isSnapshot = cached && (cached.source === 'snapshot' || cached.source === 'manual_override' || cached.source === 'nav_map');
-      const isExpired = !cached?.fetchedAt || (now - new Date(cached.fetchedAt).getTime() > CACHE_TTL_MS);
+      const ttlMs = detectAssetType(pos) === 'MUTUAL_FUND' ? MF_TTL_MS : EQUITY_TTL_MS;
+      const isExpired = !cached?.fetchedAt || (now - new Date(cached.fetchedAt).getTime() > ttlMs);
 
-      if (forceRefresh || !cached || isSnapshot || isExpired) {
-        fetchPromises.push(this.fetchSecurityValuation(pos));
+      if (forceRefresh || !cached || isSnapshot || isExpired || !cached.isAvailable) {
+        tasks.push(() => this.fetchSecurityValuation(pos));
       }
     }
 
-    // 3. Await all deduplicated requests in parallel
-    if (fetchPromises.length > 0) {
-      await Promise.allSettled(fetchPromises);
+    // 3. Execute deduplicated requests with bounded concurrency (max 5 concurrent)
+    if (tasks.length > 0) {
+      const MAX_CONCURRENT = 5;
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(MAX_CONCURRENT, tasks.length) }, async () => {
+        while (nextIdx < tasks.length) {
+          const idx = nextIdx++;
+          try {
+            await tasks[idx]();
+          } catch {
+            // One failed scheme must not stop valuation of other funds
+          }
+        }
+      });
+      await Promise.allSettled(workers);
     }
 
     // 4. Count successful valuations

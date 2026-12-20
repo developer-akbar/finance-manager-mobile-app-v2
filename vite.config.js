@@ -1,8 +1,24 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { defaultMfNavService } from './api/_lib/mfNavService.js';
+
+function finmanMfApiPlugin() {
+  return {
+    name: 'finman-mf-nav-api',
+    configureServer(server) {
+      server.middlewares.use('/api/mf', (req, res) => {
+        defaultMfNavService.handleNodeRequest(req, res).catch((err) => {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ ok: false, error: err?.message || 'Internal MF NAV error' }));
+        });
+      });
+    }
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), finmanMfApiPlugin()],
   base: './',
   build: { outDir: 'dist', sourcemap: false },
   server: { 

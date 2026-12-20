@@ -11,7 +11,7 @@
       "destination": "https://query2.finance.yahoo.com/$1"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

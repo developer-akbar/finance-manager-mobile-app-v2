@@ -616,6 +616,9 @@ export default function HoldingDetailSheet({
             {isValued && activeValuation?.asOf && !isRedeemed && (
               <span className="detail-as-of-meta text-muted">
                 As of {formatAsOfDate(activeValuation.asOf)}{activeValuation?.asOfTime ? `, ${activeValuation.asOfTime}` : ''}
+                {activeValuation?.isStale && (
+                  <span className="nav-stale-badge" style={{ marginLeft: 5, color: '#f59e0b', fontWeight: 700 }}>(Stale)</span>
+                )}
               </span>
             )}
           </div>

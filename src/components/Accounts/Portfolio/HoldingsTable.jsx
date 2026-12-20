@@ -315,6 +315,9 @@ export default function HoldingsTable({
                               {val.asOf && (
                                 <div className="nav-as-of-sub text-muted font-xs">
                                   As of {formatAsOfDate(val.asOf)}{val.asOfTime ? `, ${val.asOfTime}` : ''}
+                                  {val.isStale && (
+                                    <span className="nav-stale-badge" style={{ marginLeft: 4, color: '#f59e0b', fontWeight: 700 }}>(Stale)</span>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -545,6 +548,9 @@ export default function HoldingsTable({
                         {isValued && val.asOf && (
                           <span className="meta-sub-date block text-muted">
                             As of {formatAsOfDate(val.asOf)}{val.asOfTime ? `, ${val.asOfTime}` : ''}
+                            {val.isStale && (
+                              <span className="nav-stale-badge" style={{ marginLeft: 4, color: '#f59e0b', fontWeight: 700 }}>(Stale)</span>
+                            )}
                           </span>
                         )}
                       </div>
