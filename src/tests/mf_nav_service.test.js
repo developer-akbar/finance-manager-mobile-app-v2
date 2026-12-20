@@ -20,6 +20,7 @@ import {
   parseNavDate
 } from '../../api/_lib/mfNavService.js';
 import ValuationProvider from '../utils/valuationProvider.js';
+import { computePortfolio1DReturns, getDailyChangeIndicator, aggregatePositionsForDisplay } from '../utils/portfolioAggregation.js';
 
 const rootDir = process.cwd();
 
@@ -219,7 +220,7 @@ test('FinMan Server-Side MF NAV Service & Portfolio Valuation Suite', async (t) 
         maxObservedInFlight = Math.max(maxObservedInFlight, inFlight);
         await new Promise(r => setTimeout(r, 15));
         inFlight--;
-        const code = url.match(/\/mf\/(\d+)\//)?.[1] || '120847';
+        const code = url.match(/\/mf\/(\d+)(?:\/|$)/)?.[1] || '120847';
         return new Response(JSON.stringify(makeMfPayload(code, '100.5')), { status: 200 });
       },
       maxConcurrency: 5,
@@ -315,7 +316,7 @@ test('FinMan Server-Side MF NAV Service & Portfolio Valuation Suite', async (t) 
     const viteSrc = fs.readFileSync(path.join(rootDir, 'vite.config.js'), 'utf-8');
     const vercelSrc = fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf-8');
 
-    assert.ok(!vpSrc.includes('api.mfapi.in'), 'No direct api.mfapi.in calls anywhere in valuationProvider (Web or Android)');
+    assert.ok(!vpSrc.includes('https://api.mfapi.in'), 'No direct api.mfapi.in calls anywhere in valuationProvider (Web or Android)');
     assert.ok(!histSrc.includes('fetch(`https://api.mfapi.in'), 'No direct browser fetch to mfapi.in in historicalAssetPriceService');
     assert.ok(vpSrc.includes('/api/mf/') && vpSrc.includes('CapacitorHttp.get'));
     assert.ok(viteSrc.includes("'/api/mf'") && viteSrc.includes('defaultMfNavService'));
@@ -484,15 +485,275 @@ test('FinMan Server-Side MF NAV Service & Portfolio Valuation Suite', async (t) 
     assert.equal(r120847.body.isin, 'INF966L01986');
     assert.ok(typeof r120847.body.nav === 'number' && r120847.body.nav > 0);
     assert.ok(r120847.body.date);
+    assert.ok(typeof r120847.body.previousNav === 'number' && r120847.body.previousNav > 0, 'previousNav must be populated for 1D Return');
+    assert.ok(r120847.body.previousDate, 'previousDate must be populated for 1D Return');
 
     const r122639 = await defaultMfNavService.getLatestNav('122639'); // Parag Parikh Flexi Cap
     assert.equal(r122639.status, 200);
     assert.equal(r122639.body.ok, true);
     assert.ok(r122639.body.nav > 0);
+    assert.ok(typeof r122639.body.previousNav === 'number' && r122639.body.previousNav > 0);
 
     const r135781 = await defaultMfNavService.getLatestNav('135781'); // Mirae Asset ELSS
     assert.equal(r135781.status, 200);
     assert.equal(r135781.body.ok, true);
     assert.ok(r135781.body.nav > 0);
+    assert.ok(typeof r135781.body.previousNav === 'number' && r135781.body.previousNav > 0);
+  });
+
+  await t.test('12. MF 1D Return: positive, negative, weekend/holiday, missing previousNav, weighted aggregate, and stale exclusion', async () => {
+    // 1. Positive return: (110 - 100) * 10 = +100 (+10%)
+    const posInd = getDailyChangeIndicator(110, 100, 'MUTUAL_FUND', 10, 'position');
+    assert.ok(posInd);
+    assert.equal(posInd.cls, 'pos');
+    assert.equal(posInd.change, 100);
+    assert.equal(posInd.changePct, 10);
+
+    // 2. Negative return: (95 - 100) * 20 = -100 (-5%)
+    const negInd = getDailyChangeIndicator(95, 100, 'MUTUAL_FUND', 20, 'position');
+    assert.ok(negInd);
+    assert.equal(negInd.cls, 'neg');
+    assert.equal(negInd.change, -100);
+    assert.equal(negInd.changePct, -5);
+
+    // 3. Weekend / market holiday: uses previous published NAV (e.g., Monday 21-12-2026 vs Friday 18-12-2026)
+    const weekendSvc = createMfNavService({
+      fetchImpl: async () => new Response(JSON.stringify({
+        meta: { scheme_code: 120847, scheme_name: 'Quant ELSS', isin_growth: 'INF966L01986' },
+        data: [
+          { date: '21-12-2026', nav: '475.0000' },
+          { date: '18-12-2026', nav: '470.0000' }
+        ]
+      }), { status: 200 }),
+      baseBackoffMs: 1
+    });
+    const wkndRes = await weekendSvc.getLatestNav('120847');
+    assert.equal(wkndRes.body.nav, 475);
+    assert.equal(wkndRes.body.previousNav, 470);
+    assert.equal(wkndRes.body.previousDate, '18-12-2026');
+
+    // 4, 5 & 6. Weighted aggregate across multiple MF schemes, missing previousNav, and stale exclusion
+    const positions = [
+      { id: 'mf1', status: 'ACTIVE', investmentAccount: 'Mutual Funds', isin: 'INF111', currentUnits: 100, remainingCostBasis: 9000 },
+      { id: 'mf2', status: 'ACTIVE', investmentAccount: 'Mutual Funds', isin: 'INF222', currentUnits: 50, remainingCostBasis: 5500 },
+      { id: 'mf3', status: 'ACTIVE', investmentAccount: 'Mutual Funds', isin: 'INF333', currentUnits: 30, remainingCostBasis: 3000 }, // missing previousNav
+      { id: 'mf4', status: 'ACTIVE', investmentAccount: 'Mutual Funds', isin: 'INF444', currentUnits: 40, remainingCostBasis: 4000 }  // stale NAV
+    ];
+    const mockProvider = {
+      getValuation(p) {
+        if (p.isin === 'INF111') return { isValued: true, nav: 110, previousClose: 100, isStale: false }; // +1000 on 10000 prev
+        if (p.isin === 'INF222') return { isValued: true, nav: 90, previousClose: 100, isStale: false };  // -500 on 5000 prev
+        if (p.isin === 'INF333') return { isValued: true, nav: 105, previousClose: null, isStale: false }; // missing prev -> excluded
+        if (p.isin === 'INF444') return { isValued: true, nav: 120, previousClose: 100, isStale: true };  // stale -> excluded
+        return { isValued: false, nav: null, previousClose: null, isStale: true };
+      }
+    };
+
+    const agg = computePortfolio1DReturns(positions, mockProvider);
+    // Weighted: (+1000 - 500) = +500; prevDayValue = 10000 + 5000 = 15000; pct = (500 / 15000) * 100 = 3.33%
+    assert.equal(agg.valid1DCount, 2);
+    assert.equal(agg.total1DChange, 500);
+    assert.equal(agg.previousDayValue, 15000);
+    assert.equal(agg.portfolio1DPct, 3.33);
+    assert.equal(agg.hasMfIn1D, true);
+    assert.equal(agg.hasStaleExcluded, true);
+
+    // Missing previousNav alone returns unavailable (null), never fabricated zero
+    const missingOnly = computePortfolio1DReturns([positions[2]], mockProvider);
+    assert.equal(missingOnly.total1DChange, null);
+    assert.equal(missingOnly.portfolio1DPct, null);
+  });
+
+  await t.test('13. Hydrated <6h cache missing previousClose refreshes and populates MF 1D Return for 120847', async () => {
+    const origLS = globalThis.localStorage;
+    const origFetch = globalThis.fetch;
+    const store = new Map();
+    store.set('finman_valuation_cache_v1', JSON.stringify({
+      INF966L01986: {
+        symbol: 'Quant ELSS Tax Saver Fund - Direct Plan - Growth Option',
+        isin: 'INF966L01986',
+        assetType: 'MUTUAL_FUND',
+        price: 471.0905,
+        previousClose: null,
+        currency: 'INR',
+        source: 'finman-mf-nav-api',
+        asOf: '18-12-2026',
+        fetchedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(), // 10 mins ago (< 6h TTL!)
+        freshness: 'NAV_AVAILABLE',
+        displayLabel: 'Latest NAV',
+        isStale: false,
+        isAvailable: true
+      }
+    }));
+    globalThis.localStorage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    };
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/api/mf/120847')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          schemeCode: '120847',
+          schemeName: 'Quant ELSS Tax Saver Fund - Direct Plan - Growth Option',
+          isin: 'INF966L01986',
+          nav: 471.0905,
+          date: '18-12-2026',
+          previousNav: 471.82,
+          previousDate: '17-12-2026',
+          cached: false,
+          stale: false
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    try {
+      const provider = new ValuationProvider();
+      const pos = {
+        id: 'q120847',
+        status: 'ACTIVE',
+        investmentAccount: 'Mutual Funds',
+        isin: 'INF966L01986',
+        note: 'Quant ELSS',
+        currentUnits: 10,
+        remainingCostBasis: 4000
+      };
+
+      // Even without forceRefresh, missing previousClose triggers refresh
+      await provider.fetchAllValuations([pos]);
+      const val = provider.getValuation(pos);
+      assert.equal(val.isValued, true);
+      assert.equal(val.nav, 471.0905);
+      assert.equal(val.previousClose, 471.82);
+
+      const ret = computePortfolio1DReturns([pos], provider);
+      // (471.0905 - 471.82) * 10 = -7.295 -> IEEE-754 rounds to -7.29; (-7.295 / 4718.2) * 100 = -0.15%
+      assert.equal(ret.total1DChange, -7.29);
+      assert.equal(ret.portfolio1DPct, -0.15);
+    } finally {
+      globalThis.localStorage = origLS;
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await t.test('14. MF 1D Return reconciles across all account/platform filters, multi-folio schemes, and individual holdings', () => {
+    const positions = [
+      // Liquid Mutual Funds - Fareeda Groww - Parag Parikh Folio 101: +0.0895 * 100 = +8.95 (prevVal = 9644.42)
+      {
+        id: 'p_fg_pp', positionKey: 'MF::LMF::FG::INF879O01027::101', status: 'ACTIVE',
+        investmentAccount: 'Liquid Mutual Funds', subAccount: 'Fareeda Groww',
+        isin: 'INF879O01027', security: 'Parag Parikh Flexi Cap', note: 'Parag Parikh Flexi Cap',
+        folioNumber: '101', holdingMode: 'DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 100, remainingCostBasis: 8000, txns: []
+      },
+      // Liquid Mutual Funds - Fareeda Groww - Parag Parikh Folio 202: +0.0895 * 200 = +17.90 (prevVal = 19288.84)
+      {
+        id: 'p_ag_pp', positionKey: 'MF::LMF::FG::INF879O01027::202', status: 'ACTIVE',
+        investmentAccount: 'Liquid Mutual Funds', subAccount: 'Fareeda Groww',
+        isin: 'INF879O01027', security: 'Parag Parikh Flexi Cap', note: 'Parag Parikh Flexi Cap',
+        folioNumber: '202', holdingMode: 'DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 200, remainingCostBasis: 16000, txns: []
+      },
+      // Liquid Mutual Funds - Fareeda Groww - HDFC Mid-Cap: +1.519 * 50 = +75.95 (prevVal = 11715.15)
+      {
+        id: 'p_fg_hdfc', positionKey: 'MF::LMF::FG::INF179K01XQ0::303', status: 'ACTIVE',
+        investmentAccount: 'Liquid Mutual Funds', subAccount: 'Fareeda Groww',
+        isin: 'INF179K01XQ0', security: 'HDFC Mid-Cap Opportunities', note: 'HDFC Mid-Cap Opportunities',
+        folioNumber: '303', holdingMode: 'DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 50, remainingCostBasis: 10000, txns: []
+      },
+      // Mutual Funds Tax Saver - Fareeda Groww - Quant ELSS: -0.7295 * 10 = -7.295 (prevVal = 4718.20)
+      {
+        id: 'p_fg_quant', positionKey: 'MF::TS::FG::INF966L01986::404', status: 'ACTIVE',
+        investmentAccount: 'Mutual Funds Tax Saver', subAccount: 'Fareeda Groww',
+        isin: 'INF966L01986', security: 'Quant ELSS Tax Saver', note: 'Quant ELSS Tax Saver',
+        folioNumber: '404', holdingMode: 'DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 10, remainingCostBasis: 4000, txns: []
+      },
+      // Liquid Mutual Funds - Ak ETMoney - Missing previousNav (still valued, excluded from 1D)
+      {
+        id: 'p_et_noprev', positionKey: 'MF::LMF::ET::INF000NOPREV::505', status: 'ACTIVE',
+        investmentAccount: 'Liquid Mutual Funds', subAccount: 'Ak ETMoney',
+        isin: 'INF000NOPREV', security: 'New Fund', note: 'New Fund',
+        folioNumber: '505', holdingMode: 'NON_DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 20, remainingCostBasis: 2000, txns: []
+      },
+      // Liquid Mutual Funds - Ak ETMoney - Stale NAV (excluded from 1D)
+      {
+        id: 'p_et_stale', positionKey: 'MF::LMF::ET::INF000STALE::606', status: 'ACTIVE',
+        investmentAccount: 'Liquid Mutual Funds', subAccount: 'Ak ETMoney',
+        isin: 'INF000STALE', security: 'Stale Fund', note: 'Stale Fund',
+        folioNumber: '606', holdingMode: 'NON_DEMAT', ownershipTag: 'PERSONAL',
+        currentUnits: 30, remainingCostBasis: 3000, txns: []
+      }
+    ];
+
+    const navFixture = {
+      INF879O01027: { nav: 96.5337, previousClose: 96.4442, isStale: false },
+      INF179K01XQ0: { nav: 235.822, previousClose: 234.303, isStale: false },
+      INF966L01986: { nav: 471.0905, previousClose: 471.82, isStale: false },
+      INF000NOPREV: { nav: 100.0, previousClose: null, isStale: false },
+      INF000STALE: { nav: 55.0, previousClose: 50.0, isStale: true }
+    };
+
+    const mockProvider = {
+      getValuation(p) {
+        const d = navFixture[p.isin];
+        const units = p.currentUnits || 0;
+        return {
+          isValued: true,
+          nav: d.nav,
+          previousClose: d.previousClose,
+          currentValue: Math.round(d.nav * units * 100) / 100,
+          unrealizedPnl: Math.round((d.nav * units - p.remainingCostBasis) * 100) / 100,
+          returnPercent: 0,
+          priceType: 'NAV',
+          asOf: '18-12-2026',
+          freshness: d.isStale ? 'STALE_NAV' : 'NAV_AVAILABLE',
+          isStale: d.isStale
+        };
+      }
+    };
+
+    // 1. All Accounts + All Platforms: 8.95 + 17.90 + 75.95 - 7.295 = +95.505 -> +95.51
+    const allRes = computePortfolio1DReturns(positions, mockProvider);
+    assert.equal(allRes.valid1DCount, 4);
+    assert.equal(allRes.total1DChange, 95.51);
+    assert.equal(allRes.hasStaleExcluded, true);
+
+    // 2. Liquid Mutual Funds + All Platforms: 8.95 + 17.90 + 75.95 = +102.80
+    const lmfPositions = positions.filter(p => p.investmentAccount === 'Liquid Mutual Funds');
+    const lmfRes = computePortfolio1DReturns(lmfPositions, mockProvider);
+    assert.equal(lmfRes.valid1DCount, 3);
+    assert.equal(lmfRes.total1DChange, 102.8);
+
+    // 3. All Accounts + Fareeda Groww (across Liquid MF & Tax Saver): 8.95 + 17.90 + 75.95 - 7.295 = +95.505 -> +95.51
+    const fgPositions = positions.filter(p => p.subAccount === 'Fareeda Groww');
+    const fgRes = computePortfolio1DReturns(fgPositions, mockProvider);
+    assert.equal(fgRes.valid1DCount, 4);
+    assert.equal(fgRes.total1DChange, 95.51);
+
+    // 4. Liquid Mutual Funds + Fareeda Groww: 8.95 + 17.90 + 75.95 = +102.80
+    const lmfFgPositions = positions.filter(p => p.investmentAccount === 'Liquid Mutual Funds' && p.subAccount === 'Fareeda Groww');
+    const lmfFgRes = computePortfolio1DReturns(lmfFgPositions, mockProvider);
+    assert.equal(lmfFgRes.valid1DCount, 3);
+    assert.equal(lmfFgRes.total1DChange, 102.8);
+
+    // 5 & 6. Multi-folio Parag Parikh Flexi Cap grouped row aggregates Folio 101 (+8.95) + Folio 202 (+17.90) = +26.85
+    const groupedLmf = aggregatePositionsForDisplay(lmfPositions, mockProvider);
+    const ppGroup = groupedLmf.find(g => g.isin === 'INF879O01027');
+    assert.ok(ppGroup);
+    assert.equal(ppGroup.isAggregateGroup, true);
+    assert.equal(ppGroup.folioCount, 2);
+    assert.equal(ppGroup.valuation.hasOneDay, true);
+    assert.equal(ppGroup.valuation.oneDayAmount, 26.85);
+    assert.equal(ppGroup.valuation.oneDayPercent, 0.09);
+
+    // 7. Individual folio returns match sum
+    const f101 = getDailyChangeIndicator(96.5337, 96.4442, 'MUTUAL_FUND', 100, 'position');
+    const f202 = getDailyChangeIndicator(96.5337, 96.4442, 'MUTUAL_FUND', 200, 'position');
+    assert.equal(f101.change, 8.95);
+    assert.equal(f202.change, 17.9);
   });
 });

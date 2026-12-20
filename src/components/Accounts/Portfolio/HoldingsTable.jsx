@@ -219,11 +219,17 @@ export default function HoldingsTable({
                   const metrics = getInvestmentDisplayMetrics(group);
                   const isExpanded = !!expandedGroups[group.positionKey];
 
-                  // 1D Return calculation for holding
-                  const hasOneDay = isValued && typeof val.nav === 'number' && typeof val.previousClose === 'number' && val.previousClose > 0;
-                  const oneDayDiff = hasOneDay ? (val.nav - val.previousClose) : null;
-                  const oneDayAmount = hasOneDay ? oneDayDiff * (group.currentUnits || 0) : null;
-                  const oneDayPercent = hasOneDay ? (oneDayDiff / val.previousClose) * 100 : null;
+                  // 1D Return calculation for holding (aggregated across folios when grouped; excludes stale NAVs)
+                  const hasGroupOneDay = isValued && Boolean(val.hasOneDay) && typeof val.oneDayAmount === 'number';
+                  const hasSingleOneDay = isValued && !val.isStale && typeof val.nav === 'number' && typeof val.previousClose === 'number' && val.previousClose > 0;
+                  const hasOneDay = hasGroupOneDay || hasSingleOneDay;
+                  const oneDayDiff = hasSingleOneDay ? (val.nav - val.previousClose) : null;
+                  const oneDayAmount = hasGroupOneDay
+                    ? val.oneDayAmount
+                    : (hasSingleOneDay ? oneDayDiff * (group.currentUnits || 0) : null);
+                  const oneDayPercent = hasGroupOneDay
+                    ? val.oneDayPercent
+                    : (hasSingleOneDay ? (oneDayDiff / val.previousClose) * 100 : null);
 
                   return (
                     <React.Fragment key={group.positionKey}>
@@ -349,7 +355,7 @@ export default function HoldingsTable({
                           const subVal = valuationProvider ? valuationProvider.getValuation(subPos) : null;
                           const subIsValued = subVal && subVal.isValued;
                           const subMetrics = getInvestmentDisplayMetrics(subPos);
-                          const subHasOneDay = subIsValued && typeof subVal.nav === 'number' && typeof subVal.previousClose === 'number' && subVal.previousClose > 0;
+                          const subHasOneDay = subIsValued && !subVal.isStale && typeof subVal.nav === 'number' && typeof subVal.previousClose === 'number' && subVal.previousClose > 0;
                           const subOneDayDiff = subHasOneDay ? (subVal.nav - subVal.previousClose) : null;
                           const subOneDayAmount = subHasOneDay ? subOneDayDiff * (subPos.currentUnits || 0) : null;
                           const subOneDayPercent = subHasOneDay ? (subOneDayDiff / subVal.previousClose) * 100 : null;
@@ -517,7 +523,7 @@ export default function HoldingsTable({
                         <span className="meta-lbl block">{metrics.isMf ? 'NAV' : 'LTP'}</span>
                         {(() => {
                           const assetType = detectAssetType(group);
-                          const dailyChange = isValued && typeof val.nav === 'number'
+                          const dailyChange = isValued && !val.isStale && typeof val.nav === 'number'
                             ? getTodaysChange(val.nav, val.previousClose, assetType, group.currentUnits, oneDayDisplayMode)
                             : null;
                           return (

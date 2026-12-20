@@ -428,10 +428,13 @@ export class MutualFundValuationProvider {
 
       const nav = Number(payload.nav);
       const asOf = payload.date;
-      const previousClose = (typeof payload.previousNav === 'number' && !isNaN(payload.previousNav) && payload.previousNav > 0)
-        ? payload.previousNav
+      const prevNavNum = payload.previousNav !== null && payload.previousNav !== undefined && payload.previousNav !== ''
+        ? Number(payload.previousNav)
+        : NaN;
+      const previousClose = (Number.isFinite(prevNavNum) && prevNavNum > 0)
+        ? prevNavNum
         : null;
-      const previousAsOf = payload.previousDate || null;
+      const previousAsOf = previousClose ? (payload.previousDate || null) : null;
 
       if (!Number.isFinite(nav) || nav <= 0) {
         return {
@@ -828,7 +831,11 @@ export class ValuationProvider {
           if (entry && entry.isAvailable && typeof entry.price === 'number' && entry.price > 0) {
             const canonicalKey = k.trim().toUpperCase();
             if (!this.cacheMap.has(canonicalKey)) {
-              this.cacheMap.set(canonicalKey, entry);
+              const missingPrevClose = entry.assetType === 'MUTUAL_FUND' && !(typeof entry.previousClose === 'number' && entry.previousClose > 0);
+              const legacySource = entry.source === 'api.mfapi.in';
+              this.cacheMap.set(canonicalKey, (missingPrevClose || legacySource)
+                ? { ...entry, _needsPrevCloseRefresh: true }
+                : entry);
             }
           }
         }
@@ -1165,8 +1172,9 @@ export class ValuationProvider {
       const isSnapshot = cached && (cached.source === 'snapshot' || cached.source === 'manual_override' || cached.source === 'nav_map');
       const ttlMs = detectAssetType(pos) === 'MUTUAL_FUND' ? MF_TTL_MS : EQUITY_TTL_MS;
       const isExpired = !cached?.fetchedAt || (now - new Date(cached.fetchedAt).getTime() > ttlMs);
+      const needsPrevCloseRefresh = Boolean(cached && cached._needsPrevCloseRefresh === true);
 
-      if (forceRefresh || !cached || isSnapshot || isExpired || !cached.isAvailable) {
+      if (forceRefresh || !cached || isSnapshot || isExpired || !cached.isAvailable || needsPrevCloseRefresh) {
         tasks.push(() => this.fetchSecurityValuation(pos));
       }
     }

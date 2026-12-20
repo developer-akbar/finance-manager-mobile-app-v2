@@ -77,6 +77,7 @@ export default function PortfolioBreakdown({
           oneDayAmount: 0,
           previousDayValuedCost: 0,
           hasOneDay: false,
+          hasStaleOneDay: false,
           oneDayPercent: null,
           isFullyValued: false,
           hasPartialValuation: false,
@@ -97,11 +98,15 @@ export default function PortfolioBreakdown({
         cat.valuedCount++;
 
         if (typeof val.nav === 'number' && typeof val.previousClose === 'number' && val.previousClose > 0) {
-          const units = p.currentUnits || 0;
-          const dayDiff = val.nav - val.previousClose;
-          cat.oneDayAmount += (dayDiff * units);
-          cat.previousDayValuedCost += (val.previousClose * units);
-          cat.hasOneDay = true;
+          if (val.isStale === true) {
+            cat.hasStaleOneDay = true;
+          } else {
+            const units = p.currentUnits || 0;
+            const dayDiff = val.nav - val.previousClose;
+            cat.oneDayAmount += (dayDiff * units);
+            cat.previousDayValuedCost += (val.previousClose * units);
+            cat.hasOneDay = true;
+          }
         }
       }
     }
@@ -142,9 +147,10 @@ export default function PortfolioBreakdown({
       }
 
       if (cat.hasOneDay && cat.previousDayValuedCost > 0) {
-        cat.oneDayAmount = Math.round(cat.oneDayAmount * 100) / 100;
-        cat.oneDayPercent = Math.round((cat.oneDayAmount / cat.previousDayValuedCost) * 10000) / 100;
-        tot1D += cat.oneDayAmount;
+        const rawOneDayAmount = cat.oneDayAmount;
+        cat.oneDayAmount = Math.round(rawOneDayAmount * 100) / 100;
+        cat.oneDayPercent = Math.round((rawOneDayAmount / cat.previousDayValuedCost) * 10000) / 100;
+        tot1D += rawOneDayAmount;
         totPrevCost += cat.previousDayValuedCost;
         totHas1D = true;
       } else {

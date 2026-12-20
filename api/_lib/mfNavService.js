@@ -371,7 +371,9 @@ export function createMfNavService(config = {}) {
 
     const promise = (async () => {
       try {
-        const json = await fetchJsonWithRetry(`${MFAPI_BASE_URL}/${schemeCode}/latest`);
+        // Fetch scheme series (contains data[0] = latest NAV and data[1] = previous published NAV,
+        // handling weekends/holidays cleanly; /latest only returns 1 entry without previousNav).
+        const json = await fetchJsonWithRetry(`${MFAPI_BASE_URL}/${schemeCode}`);
         const normalized = validateAndNormalizeLatestPayload(schemeCode, json, {
           fetchedAt: new Date(nowFn()).toISOString(),
           cached: false,

@@ -109,6 +109,10 @@ export function aggregatePositionsForDisplay(positions = [], valuationProvider =
       let isFullyValued = true;
       let hasAnyValuation = false;
       let sumCurrentValue = 0;
+      let sumOneDayAmount = 0;
+      let sumPrevDayValue = 0;
+      let hasOneDay = false;
+      let hasStale = false;
       let commonNav = null;
       let navConflict = false;
       let sampleVal = null;
@@ -119,6 +123,16 @@ export function aggregatePositionsForDisplay(positions = [], valuationProvider =
           hasAnyValuation = true;
           sumCurrentValue += v.currentValue;
           if (!sampleVal) sampleVal = v;
+          if (v.isStale) hasStale = true;
+
+          if (!v.isStale && typeof v.nav === 'number' && typeof v.previousClose === 'number' && v.previousClose > 0) {
+            const units = pos.currentUnits || 0;
+            if (units > 0) {
+              sumOneDayAmount += (v.nav - v.previousClose) * units;
+              sumPrevDayValue += v.previousClose * units;
+              hasOneDay = true;
+            }
+          }
 
           if (typeof v.nav === 'number') {
             if (commonNav === null) {
@@ -136,6 +150,10 @@ export function aggregatePositionsForDisplay(positions = [], valuationProvider =
         const currentValue = Math.round(sumCurrentValue * 100) / 100;
         const unrealizedPnl = Math.round((currentValue - totalCostBasis) * 100) / 100;
         const returnPercent = totalCostBasis > 0 ? Math.round((unrealizedPnl / totalCostBasis) * 10000) / 100 : 0;
+        const oneDayAmount = hasOneDay ? Math.round(sumOneDayAmount * 100) / 100 : null;
+        const oneDayPercent = (hasOneDay && sumPrevDayValue > 0)
+          ? Math.round((sumOneDayAmount / sumPrevDayValue) * 10000) / 100
+          : null;
 
         groupValuation = {
           nav: navConflict ? null : commonNav,
@@ -145,6 +163,10 @@ export function aggregatePositionsForDisplay(positions = [], valuationProvider =
           isValued: true,
           priceType: sampleVal.priceType,
           previousClose: sampleVal.previousClose || null,
+          oneDayAmount,
+          oneDayPercent,
+          hasOneDay,
+          isStale: Boolean(sampleVal.isStale || hasStale),
           asOf: sampleVal.asOf,
           asOfTime: sampleVal.asOfTime || null,
           fetchedAt: sampleVal.fetchedAt,
@@ -155,7 +177,17 @@ export function aggregatePositionsForDisplay(positions = [], valuationProvider =
           error: null
         };
       } else if (sampleVal) {
-        groupValuation = { ...sampleVal, navConflict, previousClose: sampleVal.previousClose || null };
+        groupValuation = {
+          ...sampleVal,
+          navConflict,
+          previousClose: sampleVal.previousClose || null,
+          oneDayAmount: hasOneDay ? Math.round(sumOneDayAmount * 100) / 100 : null,
+          oneDayPercent: (hasOneDay && sumPrevDayValue > 0)
+            ? Math.round((sumOneDayAmount / sumPrevDayValue) * 10000) / 100
+            : null,
+          hasOneDay,
+          isStale: Boolean(sampleVal.isStale || hasStale)
+        };
       }
     }
 
@@ -709,6 +741,7 @@ export function computePortfolio1DReturns(activePositions = [], valuationProvide
   let valid1DCount = 0;
   let hasMfIn1D = false;
   let hasEquityIn1D = false;
+  let hasStaleExcluded = false;
 
   for (const pos of activePositions) {
     const val = valuationProvider.getValuation(pos);
@@ -723,6 +756,11 @@ export function computePortfolio1DReturns(activePositions = [], valuationProvide
       val.previousClose <= 0 ||
       units <= 0
     ) {
+      continue;
+    }
+
+    if (val.isStale === true) {
+      hasStaleExcluded = true;
       continue;
     }
 
@@ -749,7 +787,8 @@ export function computePortfolio1DReturns(activePositions = [], valuationProvide
       valid1DCount: 0,
       totalHoldingsCount: activePositions.length,
       hasMfIn1D,
-      hasEquityIn1D
+      hasEquityIn1D,
+      hasStaleExcluded
     };
   }
 
@@ -764,7 +803,8 @@ export function computePortfolio1DReturns(activePositions = [], valuationProvide
     valid1DCount,
     totalHoldingsCount: activePositions.length,
     hasMfIn1D,
-    hasEquityIn1D
+    hasEquityIn1D,
+    hasStaleExcluded
   };
 }
 
